@@ -1,6 +1,6 @@
 # Shaun's Assistant — Claude Duet's powers, on your own computer
 
-Status: built on `feat/assistant` (2026-12-12), not released. Owner's ask
+Status: released in ewe-companion 0.4.0-beta with the island 0.8.0 in ewe 0.56.0-beta (2026-12-12). Owner's ask
 (2026-12-12): "add new toggler, assistant, and give the same power [as
 Claude Duet] to Shaun … take care about security … importantly".
 

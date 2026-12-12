@@ -14,6 +14,10 @@
      only: the companion picks the topic for the installed version itself.
      Comments never reach a model. -->
 
+## What's new in ewe 0.56
+keys: ewe 0.56, version 0.56, 0.56 update
+Released 12 December 2026 as ewe 0.56.0-beta, with Shaun 0.4 (ewe-companion 0.4.0-beta). Shaun has an Assistant, Claude Duet's powers on your own computer: turn on the star in Shaun's quick actions and your own Claude Code, with the apps you connected on claude.ai, briefs you each morning, checks in every few hours with only what is urgent, runs routines you describe ("every friday at 3 pm, list what I committed to this week") and does tasks in the background ("assistant, …"). Before it sends, shares, changes or deletes anything, a card shows exactly what, with Allow once and Deny; it has no shell and no access to your files, and "assistant off" stops everything at once.
+
 ## What's new in ewe 0.47
 keys: ewe 0.47, version 0.47, 0.47 update
 ewe 0.47.0-beta brings Shaun 0.3 (the ewe-companion package 0.3.0-beta and the Shaun plugin 0.7.0). With Claude Code, answers start in about a second and stream in as they are written (Claude Code runs lean and stays warm), and Shaun looks things up before it answers and does up to three things in one reply. With no AI at all it tells the time anywhere, converts units and counts days, reads the battery, memory, CPU and disks, moves windows and switches workspaces, and keeps what you ask it to ("remember that …"). It looks things up offline in the ArchWiki and the manual pages, and in your own notes in ~/Documents/Shaun ("Shaun, learn this: …"). It plays music from your library or a link, says what is playing and why something won't play, switches the keyboard language or adds typing in another one, translates what you copied (with a model), finds a PDF about something, folds the bar or moves the dock when you ask, and tells you what is new after an update.

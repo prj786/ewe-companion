@@ -1810,11 +1810,12 @@ plugin (on 0.6.0, origin/main 0.5.2 merged). Ships with P2.11 as Shaun
       the real ewe-ime on a real desktop.
 - **Gate:** the owner's word (P2.11's gate covers both).
 
-### P2.13 — the Assistant: Claude Duet's powers, safely (L), owner ask 2026-12-12
+### P2.13 — the Assistant: Claude Duet's powers, safely (L), owner ask 2026-12-12 — released 0.4.0-beta
 
 The owner: "we have shaun and claude has app duet … give the same power"
 and "add new toggler, assistent … take care about security … importantly".
-Branches `feat/assistant` here and in the plugin (0.8.0). Design, security
+Branches `feat/assistant` here and in the plugin (0.8.0); released 2026-12-12 as
+ewe-companion 0.4.0-beta with the island 0.8.0 in ewe 0.56.0-beta. Design, security
 rules and protocol: `docs/ASSISTANT.md`.
 
 - [x] **Checked against the real Claude Code first** (2.1.319, 2026-12-12):
@@ -1850,7 +1851,7 @@ rules and protocol: `docs/ASSISTANT.md`.
 - [ ] Its own browser (Duet's cloud browser): left out on purpose for now
       (a logged-in browser driven by a model is the widest door for
       injected instructions); web search and asked-for page reads instead.
-- **Gate:** the owner's word.
+- **Gate:** the owner's word: "release it, so i can test it" (2026-12-12).
 
 ### P3 — notifications (L), crosses repos and merges as one wave
 
