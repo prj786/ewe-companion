@@ -59,7 +59,12 @@ against the live docs or tool at build time.*
 - **No screen reading.** The companion never captures the screen to "see" what
   you do. Context comes from structured sources only.
 - **No autonomous loops.** It never starts work you did not ask for. Watchers
-  inform; they never act.
+  inform; they never act. *Amended 2026-12-12 for the Assistant (owner:
+  "give the same power [as Claude Duet] to Shaun … take care about
+  security"):* off by default and per machine; once you turn it on, its
+  brief and check-ins run on the schedule you set and only read and inform
+  (a write is refused; they may only suggest), and routines and tasks act
+  only through a card you click. `docs/ASSISTANT.md`.
 - **No second package path.** It never runs pacman. Packages go through
   Komble.
 
@@ -1805,6 +1810,48 @@ plugin (on 0.6.0, origin/main 0.5.2 merged). Ships with P2.11 as Shaun
       the real ewe-ime on a real desktop.
 - **Gate:** the owner's word (P2.11's gate covers both).
 
+### P2.13 — the Assistant: Claude Duet's powers, safely (L), owner ask 2026-12-12
+
+The owner: "we have shaun and claude has app duet … give the same power"
+and "add new toggler, assistent … take care about security … importantly".
+Branches `feat/assistant` here and in the plugin (0.8.0). Design, security
+rules and protocol: `docs/ASSISTANT.md`.
+
+- [x] **Checked against the real Claude Code first** (2.1.319, 2026-12-12):
+      `--setting-sources ""` keeps the claude.ai connectors and drops the
+      user's plugins; they load before the first turn only with
+      `CLAUDE_CODE_MCP_CONNECTOR_PREWAIT_MS` + `MCP_CONNECTION_NONBLOCKING=false`;
+      `--permission-prompt-tool` receives every tool call, reads included;
+      a deny holds (`permission_denials`); `--disallowedTools mcp__<server>`
+      removes a connector's tools (308 → 221); a gate call may wait 5.5 min
+      at the defaults (the run sets 32 min).
+- [x] **Core** (`assistant.rs`): the classifier (read · private write ·
+      outward write, danger; unknown = outward), `classify` (default deny),
+      `describe` (a card's fields), routines in words and their next run,
+      the chat's words, the prompts, `parse_result`.
+- [x] **Daemon** (`assistant.rs`, migration 004): settings per machine, the
+      scheduler (brief caught up within 6 h, check-ins inside the day,
+      routines; one scheduled run at a time, 24 a day, waits at 90 % of the
+      weekly plan), runs (no shell, no files, budgets, Stop, the kill
+      switch), the gate and its log, `facts`, `suggest`, scrubbed codes,
+      content-free notifications, the chat's words, the CLI verb.
+- [x] **CLI**: `assistant …`, `mcp --token` (the MCP server; each call on its
+      own thread), `debug pending`.
+- [x] **Island** (plugin 0.8.0): the Assistant toggle in quick actions, the
+      home section (status, brief, check-in, suggestions, results,
+      routines, connectors, rules, forget), the `assistant` card.
+- [x] Tests: core 142, daemon 80, cli 2; chat.sh 213, brain.sh 28,
+      canary.sh 10, relay 26, assistant.sh 60. One real run (see TESTING.md
+      *A real Assistant run, once*). The island harness against the real
+      daemon (1.8): the section with a brief and a suggestion, the send
+      card, a real click on Deny reaching the gate.
+- [ ] A real morning brief and a real check-in over a day on the owner's
+      desktop (Opus); a real routine firing at its time.
+- [ ] Its own browser (Duet's cloud browser): left out on purpose for now
+      (a logged-in browser driven by a model is the widest door for
+      injected instructions); web search and asked-for page reads instead.
+- **Gate:** the owner's word.
+
 ### P3 — notifications (L), crosses repos and merges as one wave
 
 - [ ] **ewe:** Plugin API 4 `Shell` members + host `apiVersions [2,3,4]`;
@@ -2130,3 +2177,19 @@ Run `project-map/.vault/vault-check.sh --diagrams` after each.
 - **`wiki-search` opens `dialog` when it is installed** (2026-11-21) and
   writes `/tmp/.wiki-search.$USER.tmp`: `wiki_width` set skips the menu;
   the tmp file is the tool's own (shared with the user's own searches).
+- **Claude Code's claude.ai connectors load late** (2026-12-12): in `-p`
+  mode the first turn may start before they connect, so a run saw no Gmail
+  at all, at random. `CLAUDE_CODE_MCP_CONNECTOR_PREWAIT_MS=20000` with
+  `MCP_CONNECTION_NONBLOCKING=false` made them load every time.
+- **`--permission-prompt-tool` sees reads too** (2026-12-12): MCP tools are
+  not allowed by their read-only hints, so the gate gets every call and
+  must allow reads itself, quickly; the Assistant's gate is the only
+  decision point (nothing is pre-allowed with `--allowedTools`).
+- **A gate that waits for a person blocks the MCP server's line** unless
+  each `tools/call` has its own thread: `ewe-companion mcp` answers calls
+  out of order, by id.
+- **The Assistant's cards are not hooks' cards** (2026-12-12): `release_waits`
+  answers every hook "no opinion" when the screen locks or the island goes,
+  so Claude asks in its terminal. An Assistant run has no terminal: its
+  cards live in `Hub.asks`, untouched by that, and end only by a click, the
+  run's end, the Assistant going off, or 30 minutes.

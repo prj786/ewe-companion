@@ -18,9 +18,13 @@
 //!   zone a place means.
 //! - [`typo`]: the matcher's second try with its own words' typos fixed.
 //!
+//! - [`assistant`]: Shaun's Assistant (docs/ASSISTANT.md): the gate that
+//!   sees every tool call, the cards' words, routines, the prompts.
+//!
 //! Pure code only: no I/O beyond reading the environment, so every rule here
 //! is unit-tested.
 
+pub mod assistant;
 pub mod calc;
 pub mod claude;
 pub mod commands;

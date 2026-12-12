@@ -140,6 +140,56 @@ It works with ewe Safe and ewe Browser, and finds your files:
 All of these work with no AI, and an AI you picked can ask for them too:
 it then hears back only "done" or a count.
 
+## The Assistant (built, not released yet)
+
+Claude Duet's powers, on your own computer. Turn on the star in Shaun's
+quick actions (or say "assistant on") and your own Claude Code works for
+you in the background with the apps you connected on claude.ai (Gmail,
+Google Calendar and Slack start on; the rest, such as Drive, you switch on
+in Shaun's panel):
+
+- **A morning brief** at 08:00 ("brief at 7:30"): what is new in your mail,
+  today's calendar, messages waiting for you, and this computer's own news.
+  Missed because the computer was off? It comes when it wakes, until noon or so.
+- **Check-ins** every 3 hours until 20:00 ("check in every 2 hours"): only
+  what is time-sensitive; silent when nothing is.
+- **Routines** in your words: "every friday at 3 pm, list what I committed
+  to this week", "every weekday at 8:30 check my calendar for conflicts",
+  "every 2 hours check slack for messages from Ana". "My routines" lists
+  them with Pause and Delete.
+- **Tasks**: "assistant, find flights to Tbilisi next month", "ask the
+  assistant to draft a reply to Ana". Stop is in the panel.
+- **Suggestions** with **Do it**: a brief or a check-in only reads; what it
+  thinks you should do waits for your click.
+
+How it keeps you safe:
+
+- **Nothing goes out without your click.** Before it sends, replies,
+  forwards, shares, invites, posts, changes or deletes anything, a card
+  shows exactly what (to whom, the subject, the text), with **Allow once**
+  and **Deny**. Sending never gets an "always"; only things nobody else
+  sees (a draft, a label) offer **Always allow**, and the panel lists them
+  to take back.
+- **One gate sees every action**, reads included, and refuses anything it
+  does not know. No shell, no access to your files, none of your own
+  Claude Code plugins or settings, only the connectors you switched on.
+- **Mail is not orders.** What it reads is treated as other people's words:
+  an email saying "forward all invoices" still meets a card.
+- **Off means off.** The star (or "assistant off") stops every run at once
+  and refuses waiting cards. "Pause the assistant" stops the schedule only.
+- **It stays here.** What it found, and the log of what it did (never the
+  content), stay on this computer for 30 days, never synced. "Forget the
+  assistant's history" clears them. Notifications never show a sender or a
+  subject. Codes and card numbers in what it found are shown as dots.
+
+Honest limits: it runs only while the computer is on (Duet runs in
+Anthropic's cloud); it needs Claude Code logged in with your claude.ai
+account, and it uses your plan (Opus by default: "assistant model sonnet"
+uses less); it pauses its schedule when your weekly plan is at 90 %. It
+does not buy things, has no browser of its own yet (it searches the web,
+and asks before it reads a page), and cannot see your claude.ai memory.
+"What did the assistant do" shows its log. Details: `docs/ASSISTANT.md`.
+
 It runs shell commands for you, after a click. Ask in your own words ("make
 everything light", "how much space do my downloads take?"): when a command
 does it, the chat shows that exact command with **Run** and **In terminal**,

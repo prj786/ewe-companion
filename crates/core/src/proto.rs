@@ -154,6 +154,33 @@ pub struct AgentMsg {
     pub payload: Value,
 }
 
+/// The island's (or the CLI's) word to Shaun's Assistant
+/// (docs/ASSISTANT.md): `act` and what it needs.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct AssistantMsg {
+    /// on · off · pause · resume · brief · checkin · task · stop · item ·
+    /// routine · connector · rule · discover · forget · status
+    pub act: String,
+    /// a run, a suggestion or a routine
+    #[serde(default)]
+    pub id: String,
+    /// a task's words
+    #[serde(default)]
+    pub text: String,
+    /// a connector's name ("Google Drive")
+    #[serde(default)]
+    pub name: String,
+    /// a rule's tool
+    #[serde(default)]
+    pub tool: String,
+    /// what to do with an item or a routine: run · dismiss · delete ·
+    /// pause · resume
+    #[serde(default, rename = "do")]
+    pub what: String,
+    #[serde(default)]
+    pub on: Option<bool>,
+}
+
 /// The island's answer to a card.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct Answer {
@@ -235,6 +262,9 @@ pub enum Inbound {
         #[serde(default)]
         mode: String,
     },
+    /// a switch, a click or a word for Shaun's Assistant
+    #[serde(rename = "assistant")]
+    Assistant(AssistantMsg),
     /// a newer client's message this daemon does not know: ignored
     #[serde(other)]
     Unknown,
@@ -327,6 +357,27 @@ mod tests {
         assert_eq!(
             decode(r#"{"v":1,"type":"notes.seen","ids":[1]}"#).unwrap(),
             Inbound::Unknown
+        );
+    }
+
+    #[test]
+    fn assistant_messages_parse() {
+        let m =
+            decode(r#"{"v":1,"type":"assistant","act":"routine","id":"o1","do":"pause"}"#).unwrap();
+        match m {
+            Inbound::Assistant(a) => {
+                assert_eq!(
+                    (a.act.as_str(), a.id.as_str(), a.what.as_str()),
+                    ("routine", "o1", "pause")
+                );
+                assert_eq!(a.on, None);
+            }
+            other => panic!("{other:?}"),
+        }
+        let m = decode(r#"{"type":"assistant","act":"connector","name":"Google Drive","on":true}"#)
+            .unwrap();
+        assert!(
+            matches!(m, Inbound::Assistant(a) if a.name == "Google Drive" && a.on == Some(true))
         );
     }
 

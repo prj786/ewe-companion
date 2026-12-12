@@ -25,3 +25,7 @@ jobs:
       - run: tests/brain.sh
       # names stay local: Safe's titles and usernames reach no provider, log or store
       - run: tests/canary.sh
+      # Shaun's Assistant: the gate before every tool call, cards, Always for
+      # drafts only, the kill switch, no content in logs (a fake claude starts
+      # the real `ewe-companion mcp`; never a real login)
+      - run: tests/assistant.sh

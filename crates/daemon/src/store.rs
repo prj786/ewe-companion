@@ -15,7 +15,57 @@ const MIGRATIONS: &[&str] = &[
     include_str!("store/migrations/001_init.sql"),
     include_str!("store/migrations/002_timers.sql"),
     include_str!("store/migrations/003_memory.sql"),
+    include_str!("store/migrations/004_assistant.sql"),
 ];
+
+/// A routine the user made for the Assistant (004).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Routine {
+    pub id: String,
+    /// what the island lists (the request, cut short)
+    pub title: String,
+    /// the request in the user's words ("list what I committed to")
+    pub prompt: String,
+    /// companion_core::assistant::Schedule as JSON
+    pub schedule: String,
+    /// epoch ms of the next run
+    pub next_at: i64,
+    pub last_at: Option<i64>,
+    pub enabled: bool,
+    pub created: i64,
+}
+
+/// One Assistant run (004).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct RunRow {
+    pub id: String,
+    /// brief · checkin · routine · task
+    pub kind: String,
+    pub title: String,
+    pub routine: Option<String>,
+    /// epoch ms
+    pub started: i64,
+    pub ended: Option<i64>,
+    /// running · done · failed · stopped
+    pub status: String,
+    pub summary: String,
+    /// JSON [{title, detail, urgent}]
+    pub items: String,
+    pub error: Option<String>,
+}
+
+/// A suggestion a run left (004).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ItemRow {
+    pub id: String,
+    pub run: Option<String>,
+    pub title: String,
+    pub detail: String,
+    pub prompt: String,
+    /// open · done · dismissed
+    pub state: String,
+    pub created: i64,
+}
 
 /// A timer or a reminder waiting in the store.
 #[derive(Debug, Clone, PartialEq)]
@@ -88,6 +138,22 @@ impl Store {
         let _ = self.db.execute(
             "DELETE FROM session_edits WHERE ts < ?1",
             params![now_s() - 14 * 86_400],
+        );
+        // the Assistant's runs, suggestions and the gate's log (004)
+        let cut_ms = cut * 1000;
+        for sql in [
+            "DELETE FROM assistant_runs WHERE started < ?1 AND status != 'running'",
+            "DELETE FROM assistant_items WHERE created < ?1",
+            "DELETE FROM assistant_audit WHERE ts < ?1",
+        ] {
+            let _ = self.db.execute(sql, params![cut_ms]);
+        }
+        // a run still "running" in the store at start-up died with the
+        // daemon that drove it
+        let _ = self.db.execute(
+            "UPDATE assistant_runs SET status='stopped', ended=?1, error='Shaun restarted'
+             WHERE status='running'",
+            params![companion_core::id::now_ms() as i64],
         );
     }
 
@@ -320,6 +386,255 @@ impl Store {
         self.db.execute("DELETE FROM memories", []).unwrap_or(0)
     }
 
+    // ── the Assistant (004) ──────────────────────────────────────────────
+
+    pub fn kv_get(&self, key: &str) -> Option<String> {
+        self.db
+            .query_row(
+                "SELECT value FROM assistant_kv WHERE key=?1",
+                params![key],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+    }
+
+    pub fn kv_set(&self, key: &str, value: &str) -> bool {
+        self.db
+            .execute(
+                "INSERT INTO assistant_kv(key, value) VALUES(?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                params![key, value],
+            )
+            .is_ok()
+    }
+
+    pub fn routine_add(&self, r: &Routine) -> bool {
+        self.db
+            .execute(
+                "INSERT INTO assistant_routines(id, title, prompt, schedule, next_at, last_at, enabled, created)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+                params![r.id, r.title, r.prompt, r.schedule, r.next_at, r.last_at, r.enabled, r.created],
+            )
+            .is_ok()
+    }
+
+    /// Every routine, the soonest first.
+    pub fn routines(&self) -> Vec<Routine> {
+        let Ok(mut st) = self.db.prepare(
+            "SELECT id, title, prompt, schedule, next_at, last_at, enabled, created
+             FROM assistant_routines ORDER BY next_at, created",
+        ) else {
+            return vec![];
+        };
+        st.query_map([], |r| {
+            Ok(Routine {
+                id: r.get(0)?,
+                title: r.get(1)?,
+                prompt: r.get(2)?,
+                schedule: r.get(3)?,
+                next_at: r.get(4)?,
+                last_at: r.get(5)?,
+                enabled: r.get(6)?,
+                created: r.get(7)?,
+            })
+        })
+        .map(|rows| rows.flatten().collect())
+        .unwrap_or_default()
+    }
+
+    pub fn routine_ran(&self, id: &str, at: i64, next_at: i64) -> bool {
+        self.db
+            .execute(
+                "UPDATE assistant_routines SET last_at=?1, next_at=?2 WHERE id=?3",
+                params![at, next_at, id],
+            )
+            .is_ok_and(|n| n > 0)
+    }
+
+    pub fn routine_enable(&self, id: &str, on: bool, next_at: i64) -> bool {
+        self.db
+            .execute(
+                "UPDATE assistant_routines SET enabled=?1, next_at=?2 WHERE id=?3",
+                params![on, next_at, id],
+            )
+            .is_ok_and(|n| n > 0)
+    }
+
+    pub fn routine_remove(&self, id: &str) -> bool {
+        self.db
+            .execute("DELETE FROM assistant_routines WHERE id=?1", params![id])
+            .is_ok_and(|n| n > 0)
+    }
+
+    pub fn run_add(&self, r: &RunRow) -> bool {
+        self.db
+            .execute(
+                "INSERT INTO assistant_runs(id, kind, title, routine, started, status) VALUES(?1,?2,?3,?4,?5,'running')",
+                params![r.id, r.kind, r.title, r.routine, r.started],
+            )
+            .is_ok()
+    }
+
+    pub fn run_end(&self, id: &str, status: &str, summary: &str, items: &str, error: Option<&str>) {
+        let _ = self.db.execute(
+            "UPDATE assistant_runs SET ended=?1, status=?2, summary=?3, items=?4, error=?5 WHERE id=?6",
+            params![companion_core::id::now_ms() as i64, status, summary, items, error, id],
+        );
+    }
+
+    fn runs_where(&self, sql: &str, a: i64, limit: i64) -> Vec<RunRow> {
+        let Ok(mut st) = self.db.prepare(&format!(
+            "SELECT id, kind, title, routine, started, ended, status, summary, items, error
+             FROM assistant_runs {sql} ORDER BY started DESC, rowid DESC LIMIT ?2"
+        )) else {
+            return vec![];
+        };
+        st.query_map(params![a, limit], |r| {
+            Ok(RunRow {
+                id: r.get(0)?,
+                kind: r.get(1)?,
+                title: r.get(2)?,
+                routine: r.get(3)?,
+                started: r.get(4)?,
+                ended: r.get(5)?,
+                status: r.get(6)?,
+                summary: r.get(7)?,
+                items: r.get(8)?,
+                error: r.get(9)?,
+            })
+        })
+        .map(|rows| rows.flatten().collect())
+        .unwrap_or_default()
+    }
+
+    /// Runs started since `since_ms`, newest first.
+    pub fn runs_since(&self, since_ms: i64) -> Vec<RunRow> {
+        self.runs_where("WHERE started >= ?1", since_ms, 500)
+    }
+
+    /// The newest runs, newest first.
+    pub fn runs_recent(&self, limit: i64) -> Vec<RunRow> {
+        self.runs_where("WHERE ?1 = ?1", 0, limit)
+    }
+
+    pub fn item_add(&self, i: &ItemRow) -> bool {
+        self.db
+            .execute(
+                "INSERT INTO assistant_items(id, run, title, detail, prompt, state, created) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+                params![i.id, i.run, i.title, i.detail, i.prompt, i.state, i.created],
+            )
+            .is_ok()
+    }
+
+    /// Open suggestions, newest first.
+    pub fn items_open(&self) -> Vec<ItemRow> {
+        let Ok(mut st) = self.db.prepare(
+            "SELECT id, run, title, detail, prompt, state, created FROM assistant_items
+             WHERE state='open' ORDER BY created DESC, rowid DESC LIMIT 20",
+        ) else {
+            return vec![];
+        };
+        st.query_map([], |r| {
+            Ok(ItemRow {
+                id: r.get(0)?,
+                run: r.get(1)?,
+                title: r.get(2)?,
+                detail: r.get(3)?,
+                prompt: r.get(4)?,
+                state: r.get(5)?,
+                created: r.get(6)?,
+            })
+        })
+        .map(|rows| rows.flatten().collect())
+        .unwrap_or_default()
+    }
+
+    /// Close an open suggestion (`done` or `dismissed`); it is returned
+    /// once, so a second click does nothing.
+    pub fn item_close(&self, id: &str, state: &str) -> Option<ItemRow> {
+        let item = self.items_open().into_iter().find(|i| i.id == id)?;
+        self.db
+            .execute(
+                "UPDATE assistant_items SET state=?1 WHERE id=?2 AND state='open'",
+                params![state, id],
+            )
+            .ok()
+            .filter(|n| *n > 0)?;
+        Some(item)
+    }
+
+    pub fn rule_add(&self, tool: &str) -> bool {
+        self.db
+            .execute(
+                "INSERT OR IGNORE INTO assistant_rules(tool, created) VALUES(?1, ?2)",
+                params![tool, companion_core::id::now_ms() as i64],
+            )
+            .is_ok()
+    }
+
+    pub fn rules(&self) -> Vec<String> {
+        let Ok(mut st) = self
+            .db
+            .prepare("SELECT tool FROM assistant_rules ORDER BY created")
+        else {
+            return vec![];
+        };
+        st.query_map([], |r| r.get::<_, String>(0))
+            .map(|rows| rows.flatten().collect())
+            .unwrap_or_default()
+    }
+
+    pub fn rule_remove(&self, tool: &str) -> bool {
+        self.db
+            .execute("DELETE FROM assistant_rules WHERE tool=?1", params![tool])
+            .is_ok_and(|n| n > 0)
+    }
+
+    /// One line of the gate's log: never the input, only what was decided.
+    pub fn audit(&self, run: &str, tool: &str, class: &str, decision: &str) {
+        let _ = self.db.execute(
+            "INSERT INTO assistant_audit(ts, run, tool, class, decision) VALUES(?1,?2,?3,?4,?5)",
+            params![
+                companion_core::id::now_ms() as i64,
+                run,
+                tool,
+                class,
+                decision
+            ],
+        );
+    }
+
+    /// The gate's log, newest first: (ts, run, tool, class, decision).
+    pub fn audit_log(&self, limit: i64) -> Vec<(i64, String, String, String, String)> {
+        let Ok(mut st) = self.db.prepare(
+            "SELECT ts, run, tool, class, decision FROM assistant_audit ORDER BY ts DESC, rowid DESC LIMIT ?1",
+        ) else {
+            return vec![];
+        };
+        st.query_map(params![limit], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })
+        .map(|rows| rows.flatten().collect())
+        .unwrap_or_default()
+    }
+
+    /// "Forget the assistant's history": the runs that ended, the
+    /// suggestions and the gate's log. Routines and rules stay (they are
+    /// settings, not history). Returns how many rows went.
+    pub fn assistant_forget(&self) -> usize {
+        let mut n = 0;
+        for sql in [
+            "DELETE FROM assistant_runs WHERE status != 'running'",
+            "DELETE FROM assistant_items",
+            "DELETE FROM assistant_audit",
+        ] {
+            n += self.db.execute(sql, []).unwrap_or(0);
+        }
+        n
+    }
+
     pub fn count(&self, table: &str) -> i64 {
         // table names come from our own code, never from a client
         self.db
@@ -406,6 +721,74 @@ mod tests {
         assert!(!s.memory_remove("m1"));
         assert_eq!(s.memory_clear(), 1);
         assert!(s.memories().is_empty());
+    }
+
+    #[test]
+    fn the_assistant_keeps_its_rows() {
+        let s = Store::memory();
+        assert_eq!(s.kv_get("on"), None);
+        assert!(s.kv_set("on", "1"));
+        assert!(s.kv_set("on", "0"));
+        assert_eq!(s.kv_get("on").as_deref(), Some("0"));
+        let r = Routine {
+            id: "o1".into(),
+            title: "list what I committed to".into(),
+            prompt: "list what I committed to".into(),
+            schedule: r#"{"every":"week","dow":5,"h":15,"m":0}"#.into(),
+            next_at: 2_000,
+            last_at: None,
+            enabled: true,
+            created: 1,
+        };
+        assert!(s.routine_add(&r));
+        assert!(s.routine_ran("o1", 2_000, 9_000));
+        assert_eq!(s.routines()[0].next_at, 9_000);
+        assert!(s.routine_enable("o1", false, 9_000));
+        assert!(!s.routines()[0].enabled);
+        let run = RunRow {
+            id: "r1".into(),
+            kind: "task".into(),
+            title: "find flights".into(),
+            started: 5_000,
+            ..Default::default()
+        };
+        assert!(s.run_add(&run));
+        assert_eq!(s.runs_since(4_000)[0].status, "running");
+        s.run_end("r1", "done", "Two flights.", "[]", None);
+        assert_eq!(s.runs_recent(5)[0].summary, "Two flights.");
+        let it = ItemRow {
+            id: "i1".into(),
+            run: Some("r1".into()),
+            title: "Reply to Ana".into(),
+            detail: String::new(),
+            prompt: "draft a reply to Ana".into(),
+            state: "open".into(),
+            created: 6_000,
+        };
+        assert!(s.item_add(&it));
+        assert_eq!(s.items_open().len(), 1);
+        assert_eq!(
+            s.item_close("i1", "done").unwrap().prompt,
+            "draft a reply to Ana"
+        );
+        assert!(
+            s.item_close("i1", "done").is_none(),
+            "a second click does nothing"
+        );
+        assert!(s.rule_add("mcp__claude_ai_Gmail__create_draft"));
+        assert!(s.rule_add("mcp__claude_ai_Gmail__create_draft"));
+        assert_eq!(s.rules().len(), 1);
+        assert!(s.rule_remove("mcp__claude_ai_Gmail__create_draft"));
+        s.audit(
+            "r1",
+            "mcp__claude_ai_Gmail__send_message",
+            "outward",
+            "asked-denied",
+        );
+        assert_eq!(s.audit_log(5)[0].4, "asked-denied");
+        assert!(s.assistant_forget() >= 3);
+        assert!(s.audit_log(5).is_empty() && s.runs_recent(5).is_empty());
+        assert!(s.routine_remove("o1"));
     }
 
     #[test]

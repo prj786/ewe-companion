@@ -58,7 +58,13 @@ snapshot also carries:
 - `chat`: `{provider, label, ready, needs_key, hint, model}`;
 - `glance`: `{disks: [{path, used_pct, free_gb}], updates: {repo, aur, total}}`;
 - `usage`: `{five_hour: {pct, resets_at}, seven_day: {…}}`, or null;
-- `game_mode`: true while game mode is on.
+- `game_mode`: true while game mode is on;
+- `assistant`: Shaun's Assistant (0.4, `docs/ASSISTANT.md` § Protocol has
+  every field): `on`, `paused`, `ready`, `reason`, `brief_at`,
+  `checkin_hours`, `day_end`, `model`, `next`, `running`, `brief`,
+  `checkin`, `suggestions`, `recent` (`status`: `done` · `failed` ·
+  `stopped`), `routines`, `connectors` (`{name, on}`, the display name),
+  `rules`. An older daemon sends none: the island then shows no Assistant.
 
 Each session has `steps`, its last four actions.
 
@@ -211,6 +217,12 @@ and the chat treats them as a question.
 | `glance.refresh` | — | the home panel opened: read disk and updates again |
 | `confirm.run` | `token`, `mode` (`run` · `terminal`) | the Run / In terminal click on a proposed command; a token works once, for 15 minutes |
 | `do.result` | `id`, `ok`, `error?`, `data?` | the answer to a `do` |
+| `assistant` | `act`, `id?`, `text?`, `name?`, `tool?`, `do?`, `on?` | (0.4) Shaun's Assistant: `on` · `off` · `pause` · `resume` · `brief` · `checkin` · `task {text}` · `stop {id}` · `item {id, do: run·dismiss}` · `routine {id, do: delete·pause·resume·run}` · `connector {name, on}` · `rule {tool, do: forget}` · `discover` · `forget`. The answer is the next `state`, and a `peek` with the line (or why not). `docs/ASSISTANT.md` § Protocol |
+
+A row's button whose `command` starts with `assistant.` (the Assistant's
+routines list: `assistant.routine {id, do}`) is that act, from a click on
+the island; it is not a catalog command, so a model's ACTION can never
+send it.
 
 ### Card
 
@@ -238,6 +250,17 @@ and the chat treats them as a question.
 
 A question card's `payload` is
 `{"questions":[{question, header, multiSelect, options:[{label, description}]}]}`.
+
+
+**Kind `assistant`** (0.4): a card a run of Shaun's Assistant waits on
+before it sends, shares, changes or deletes something. `title` is the
+action ("Send an email"), `body` the run ("Task: …"), `payload` `{app,
+action, danger, private, fields: [{label, value}], run: {id, kind,
+title}}`. Actions: `allow` ("Allow once"), `deny`, and `always` only when
+`private` (a draft, a label: nobody else sees it). No ack is needed and
+nothing answers it but a click, the run's end (`run-ended`), the Assistant
+going off (`assistant-off`) or 30 minutes (`timeout`, counted as Deny):
+locking the screen or the island going does not.
 
 ### Actions
 
@@ -317,3 +340,13 @@ there is no daemon.
 | `debug.confirm` | `token`, `mode` | a chat reply with `output`. Same condition: a stand-in for the Run click |
 | `debug.run` | `command`, `args` | a chat reply. Same condition: a stand-in for a button's `command.run` (a row's Copy, Unlock Safe) |
 | `debug.undo` | `token` | a chat reply. Same condition: a stand-in for the Undo click (`ewe-companion debug undo <token>`) |
+| `debug.pending` | — | `ok`, `pending: [Card]`. Same condition: the cards waiting, for `debug.answer` |
+| `assistant` | `act` and its fields (as the island's `assistant`), plus `act`: `status` · `state` · `routines` · `log` | `ok`, `text` (the line), `assistant` (the state's object); `log`: `log: [{title, detail}]`, the gate's decisions (never content). `ewe-companion assistant …` |
+| `assistant.gate` | `token`, `tool_name`, `input`, `tool_use_id` | `ok`, `decision`: `{behavior: "allow", updatedInput}` (the input unchanged) or `{behavior: "deny", message}`. Only from a run's `ewe-companion mcp` (its `approve` tool is Claude Code's `--permission-prompt-tool`); a token no live run holds is denied. May wait 30 minutes for a click |
+| `assistant.facts` | `token` | `ok`, `text`: this computer's own news (nothing secret) |
+| `assistant.suggest` | `token`, `title`, `detail`, `request` | `ok`, `text`, or `error` (it looks like a secret; five a run at most) |
+
+`ewe-companion mcp --token <t>` is not a verb: it is the MCP server (stdio
+JSON-RPC: `initialize`, `tools/list`, `tools/call`, `ping`) a run of the
+Assistant starts, with the tools `approve`, `facts` and `suggest`, each one
+of the verbs above. With no daemon, `approve` answers deny.

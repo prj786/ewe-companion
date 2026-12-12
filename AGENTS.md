@@ -64,6 +64,7 @@ is `docs/PLAN.md` §20.
 | `../ewe/docs/RFC-007-companion.md` | why, the rules C1–C8, the owner's nine decisions |
 | `docs/PLAN.md` | how: processes, schemas, every phase's task list and gate, §25 lessons |
 | `docs/PROTOCOL.md` | the socket contract (public API between our repos) |
+| `docs/ASSISTANT.md` | Shaun's Assistant (Claude Duet's powers, built 2026-12-12): what it does, its 12 security rules, its protocol |
 | `README.md` | the user's view: what it does, honest limits |
 | `../project-map/10-Roadmap/Roadmap — ewe-companion.md` | the vault's status note |
 
@@ -132,6 +133,15 @@ RFC-007's rules, in code:
   no focus steal (a card that drops by itself takes no keyboard).
 - **C7 — it holds no subscription credential.** Your own Claude Code, Codex
   or OpenCode login stays in that app; the companion only runs it.
+- **The Assistant** (`docs/ASSISTANT.md`): off by default, per machine,
+  Claude Code only. Every tool call of a run goes to one gate
+  (`assistant::gate`, through `ewe-companion mcp`'s `approve`, Claude
+  Code's `--permission-prompt-tool`): a read of a connector that is on runs;
+  a write is a card (an outward one never gets "Always"); everything else
+  is refused. A brief or a check-in only reads and suggests. No shell, no
+  files, none of the user's Claude Code setup. Its switches come from the
+  user's words, the island or the CLI, never from the catalog a model calls
+  (`a_model_can_never_reach_the_assistant`).
 - **C8 — it uses ewe's pipelines.** Settings through `ewe-conf`, sync
   through ewe-sync, packages through Komble. See *Open questions*: P2.8's
   knowledge `run:` lines stretch this.
@@ -153,7 +163,7 @@ a tab) becomes a proposal too.
 
 ```sh
 cargo build                                   # debug: target/debug/ewe-companion{,d}
-cargo test                                    # core 128, daemon 67 unit tests
+cargo test                                    # core 142, daemon 80, cli 2 unit tests
 cargo clippy --all-targets -- -D warnings     # CI runs it with --locked
 cargo fmt --all --check
 tests/chat.sh                                 # 213 checks: the chat path vs a mock LLM, Safe,
@@ -167,6 +177,10 @@ tests/brain.sh                                # 28 checks: streaming, look-ups (
                                               #   lines, memory in the notes, Claude Code
                                               #   lean and warm (a fake claude)
 tests/relay-failsafe.sh                       # 26 checks: the hook relay's fail-safes
+tests/assistant.sh                            # 60 checks: the Assistant's gate before every tool
+                                              #   call (a fake claude starts the real `mcp`),
+                                              #   cards, Always for drafts only, the kill switch,
+                                              #   forged tokens, no content in logs
 tests/canary.sh                               # 10 checks: Safe's, the browser's, Bluetooth's,
                                               #   songs' and files' names reach no model,
                                               #   log or store
@@ -216,12 +230,19 @@ crates/core/            companion-core: pure code, no I/O, every rule unit-teste
   src/media.rs          ffprobe's streams in words, the GStreamer decoders each codec needs
   src/wiki.rs           wiki-search's list and pages (sections, the part that fits), man pages
   src/shell.rs          assess(cmd): Fine, Risky(why) or Refused(why), plus "needs a terminal"
+  src/assistant.rs      the Assistant's pure half: effect() (read · private · outward, danger), classify()
+                        (the gate's judgement), describe() (a card's fields), routines in words
+                        (parse_routine, Schedule::next), parse_chat, SYSTEM, job_prompt, parse_result
 crates/daemon/          ewe-companiond (tokio)
   src/main.rs           start-up, logging (EWE_COMPANION_LOG), the accept loop
   src/server.rs         per-connection: hello (island), agent (hook), cli; the CLI verbs
   src/hub.rs            the state (one Mutex) and the store (its own); push_state(), shell_do(), tokens
   src/store.rs          SQLite (WAL) at ~/.local/state/ewe/companion/companion.db; migrations
-  src/store/migrations/ numbered .sql files, compiled in (001 the schema, 002 timers, 003 memories)
+  src/store/migrations/ numbered .sql files, compiled in (001 the schema, 002 timers, 003 memories,
+                        004 the Assistant's settings, routines, runs, suggestions, rules, gate log)
+  src/assistant.rs      the Assistant: settings (store kv), state.assistant (refresh), the scheduler
+                        (run), runs (start, claude_command, drive: budgets, Stop), the gate (gate, ask:
+                        Hub::add_ask / end_ask), facts, suggest, scrub, the chat's words (chat), act, cli
   src/chat.rs           one chat line in, one Reply out: matcher → compound ("X and Y") → pack →
                         provider; look_up (looks, then ask again); several ACTIONs → combine (one
                         Undo); partial_sink (streaming to the island); warm(); proposals; confirm()
@@ -267,20 +288,22 @@ crates/cli/             ewe-companion (std-only: it starts in milliseconds)
   src/verbs.rs          status, say, history, sessions, jump, ask, key, agents, debug …
   src/hook.rs           the hook relay: Claude Code stdin → daemon → Claude's JSON, or nothing
   src/statusline.rs     forwards rate_limits for the plan-usage bars, then runs your old status line
+  src/mcp.rs            `mcp --token`: the Assistant run's MCP server (approve · facts · suggest), a
+                        thread per tools/call; no daemon → approve denies
   src/client.rs         connect within a budget, check the peer uid, one line out, one back
 knowledge/              the pack (Markdown, compiled in): primer.md + apps, howto, keys, fix, safe, browser, cli,
                         media, languages, news; coverage.json (what must have a topic)
 scripts/                coverage.py (writes knowledge/coverage.json), news.sh (releases news.md owes)
 integrations/claude-code/  a Claude Code plugin (hooks.json) + a local marketplace
 packaging/              PKGBUILD, ewe-companion.service (user unit, no [Install])
-tests/                  chat.sh, brain.sh, relay-failsafe.sh, canary.sh, island.sh, vptr.py, mock-llm.py
+tests/                  chat.sh, brain.sh, relay-failsafe.sh, canary.sh, assistant.sh, island.sh, vptr.py, mock-llm.py
                         (SSE when asked; MOCK_DELAY), fake-island.py (--do answers `do`; --caps, --say,
                         --warm), fakes/ (ewe-safe, ewe-browser, claude, and the PATH
                         shims nmcli, ewe-bt, qs, notify-send, ewe-theme, gio, hyprctl, ip, playerctl,
                         wl-paste, ffprobe, gst-inspect-1.0, yt-dlp, wiki-search, man, locate, ewe-ime,
                         ewe-conf, ewe-plugin, ewe-player, ewe-files-app),
                         payloads/claude/*.json (recorded hook payloads)
-docs/                   PLAN.md, PROTOCOL.md, EXTENDING.md, TESTING.md
+docs/                   PLAN.md, PROTOCOL.md, EXTENDING.md, TESTING.md, ASSISTANT.md
 ```
 
 `docs/PLAN.md` §4 is the layout as planned on 2026-10-13 (watchers/,
@@ -386,6 +409,8 @@ falls back to `launch` with one argument on an older island). No island →
 | a card kind | `core/proto.rs`, `hub.add_card`, plugin `cards/` + `Drop.qml` Loader |
 | a home section or quick action | the plugin: `sections/` + `Drop.qml` body |
 | something stored | `daemon/store/migrations/00N_*.sql` + `store.rs` |
+| what the Assistant's gate counts as a read, a private or an outward write | `core/assistant.rs` `WRITE_WORDS` / `READ_WORDS` / `private_write` + `effects_of_real_connector_tools`; a wrong "read" lets a write run unasked, so add the tool's real name to the test |
+| what the Assistant may do or say | `core/assistant.rs` (`classify`, `SYSTEM`, `job_prompt`), `daemon/assistant.rs`; `tests/assistant.sh`; `docs/ASSISTANT.md` |
 | another agent (Codex, OpenCode, Gemini) | P6: a dialect module like `core/claude.rs`, `hook <agent>`, `integrations/<agent>/` |
 
 ## Deploying to the owner's desktop
@@ -530,6 +555,25 @@ edits need the release build (the pack is compiled in).
 - **The harness daemon reads the real home** (`tests/island.sh`): give it
   `EWE_MUSIC_DIR`, `XDG_CACHE_HOME` and `EWE_COMPANION_NOTES` in your
   scratchpad before `up`, or a music search shows the owner's library.
+- **The Assistant's connectors come late** (2026-12-12): Claude Code in
+  `-p` may start the first turn before the claude.ai connectors connect,
+  and then a run has no Gmail. `claude_command` sets
+  `CLAUDE_CODE_MCP_CONNECTOR_PREWAIT_MS=20000` and
+  `MCP_CONNECTION_NONBLOCKING=false`. `--setting-sources ""` keeps the
+  claude.ai connectors (they come from the account) and drops the user's
+  plugins' servers; `--strict-mcp-config` would drop the connectors too.
+- **The gate sees reads too**: with `--permission-prompt-tool`, every MCP
+  call asks, reads included, so `assistant::gate` must allow reads itself.
+  Never pre-allow with `--allowedTools`: the gate is the one place that
+  decides and logs.
+- **The Assistant's cards are not hooks' cards**: they live in `Hub.asks`,
+  so locking the screen (`release_waits`) does not answer them; a run has
+  no terminal to fall back to. They end by a click, the run's end, Off, or
+  30 minutes.
+- **Never test the Assistant against the real `claude` in a script**:
+  `tests/assistant.sh` uses the fake, which starts the real `mcp`. A real
+  run spends the owner's plan and reads their mail: once, by hand, haiku,
+  only Gmail on, every write denied (TESTING.md).
 - **QML traps** (a Qt Column skips zero-width children, layer windows blink
   when they grow, focus grabs die when an exclusive layer takes the
   keyboard …) are in the plugin's AGENTS.md.
@@ -556,6 +600,7 @@ edits need the release build (the pack is compiled in).
 | `EWE_COMPANION_EWE_VERSION` | daemon | the ewe version `whats_new` reads instead of `/usr/share/ewe/VERSION` (tests) |
 | `EWE_MUSIC_DIR`, `XDG_CACHE_HOME` | daemon | the music library (as ewe Player reads them: its index in `$XDG_CACHE_HOME/ewe-player/music-index.json`, else the folder) |
 | `ISLAND_WORK`, `EWE_DIR`, `PLUGIN_DIR` | `tests/island.sh` | the harness's work dir and the sibling checkouts |
+| `FAKE_ASSISTANT_DIR`, `FAKE_CONNECTORS` | `tests/fakes/claude` | the scripts an Assistant run plays; the connectors `claude mcp list` prints |
 
 ## Open questions for the owner
 
