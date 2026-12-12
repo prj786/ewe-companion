@@ -221,6 +221,41 @@ where the script starts a debug daemon on a socket in `/tmp` and asks
 right pages). Without `man-db` (this box), `man_page` answers from
 `--help`.
 
+## tests/assistant.sh
+
+Shaun's Assistant end to end (docs/ASSISTANT.md), 60 checks. The fake
+`claude` (tests/fakes/claude) is an Assistant run when it is given
+`--permission-prompt-tool`: it starts the real `ewe-companion mcp` its
+`--mcp-config` names and plays a script from `$FAKE_ASSISTANT_DIR`
+(`<name>.json` for a request with `[[name]]`, else `brief.json` or
+`checkin.json`), asking the gate before every step as Claude Code does. It
+answers `claude mcp list` with `$FAKE_CONNECTORS`.
+
+The checks: off by default; the run's argv (the gate, `--tools
+WebSearch,WebFetch`, `--setting-sources ""`, `--disallowedTools` for the
+connectors that are off, no bypass, no transcript); a brief's reads allowed
+with the input unchanged, and a send, Bash, Read, a switched-off connector,
+another MCP server and a web page refused; facts; a secret suggestion
+refused; a task's send as a card with its recipient, Deny holding; Do it;
+Always allow for a draft and never for a send (a forged `always` is a
+refusal); the kill switch; a forged token; a web page in a task asked with
+its address; routines in words; no content in the daemon's log or the
+notifications.
+
+### A real Assistant run, once
+
+The fake proves the gate; this proves Claude Code honours it. Done on
+2026-12-12 with Claude Code 2.1.319 and the owner's connectors, haiku, Gmail
+only: `list_labels` and `mcp__shaun__facts` were allowed, `create_draft`
+waited on a card, Deny, no draft; 17 s. To repeat it: a debug daemon on its
+own socket (`EWE_COMPANION_SOCK=$XDG_RUNTIME_DIR/ewe-asst-real.sock`, its
+own `XDG_STATE_HOME`, `tests/fakes/notify-send` first on PATH so no banner
+reaches the desktop, the real `claude` after it), then `ewe-companion
+assistant on`, `ewe-companion ask "assistant model haiku"`, the connectors
+you do not need off (`assistant connector Slack off`), `assistant task "…"`,
+`debug pending`, `debug answer <card> deny`, `assistant log`. It spends the
+owner's plan (a few cents of haiku); answer every write with deny.
+
 ## tests/relay-failsafe.sh
 
 The relay's one rule: on any failure it prints nothing and exits 0 (C2),

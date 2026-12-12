@@ -174,6 +174,28 @@ async fn island(hub: Arc<Hub>, mut rd: Reader, mut wr: OwnedWriteHalf, partial: 
                 });
             }
             Ok(Inbound::GlanceRefresh) => hub.set_glance(crate::glance::read()),
+            Ok(Inbound::Assistant(m)) => {
+                tokio::spawn(crate::assistant::from_island(hub.clone(), m));
+            }
+            // a row's button for the Assistant ("assistant.routine"): the
+            // user's click on the island, never a model's ACTION (that goes
+            // through the catalog, which has no such command)
+            Ok(Inbound::Run(call)) if call.command.starts_with("assistant.") => {
+                let hub = hub.clone();
+                tokio::spawn(async move {
+                    let mut m: companion_core::proto::AssistantMsg =
+                        serde_json::from_value(call.args.clone()).unwrap_or_default();
+                    m.act = call.command["assistant.".len()..].to_string();
+                    let (kind, text) = match crate::assistant::act(&hub, &m).await {
+                        Ok(t) => ("done", t),
+                        Err(e) => ("error", e),
+                    };
+                    hub.broadcast(proto::line(
+                        "chat.reply",
+                        json!({"id": new_id("m"), "kind": kind, "text": text}),
+                    ));
+                });
+            }
             Ok(Inbound::Run(call)) => {
                 let hub = hub.clone();
                 tokio::spawn(async move {
@@ -458,6 +480,13 @@ async fn cli(hub: &Arc<Hub>, verb: &str, args: &Value) -> Value {
                 .collect();
             json!({"ok": true, "results": results, "partial": partial})
         }
+        // Shaun's Assistant: the user's CLI (`ewe-companion assistant …`)
+        "assistant" => crate::assistant::cli(hub, args).await,
+        // the run's own MCP server (`ewe-companion mcp`): each needs a live
+        // run's one-time token
+        "assistant.gate" => crate::assistant::gate(hub, args).await,
+        "assistant.facts" => crate::assistant::facts(hub, args).await,
+        "assistant.suggest" => crate::assistant::suggest(hub, args),
         "jump" => match hub.session(arg(args, "session")) {
             Some(s) => term::jump(&s.term, &hub.env().hypr).await,
             None => json!({"ok": false, "error": "no such session"}),
@@ -468,6 +497,8 @@ async fn cli(hub: &Arc<Hub>, verb: &str, args: &Value) -> Value {
             hub.add_card(card, None);
             json!({"ok": true, "id": id})
         }
+        // the cards waiting, so a test can answer one (debug.answer)
+        "debug.pending" if hub.debug => json!({"ok": true, "pending": hub.snapshot()["pending"]}),
         "debug.answer" if hub.debug => {
             let answers = args.get("answers").filter(|a| !a.is_null()).cloned();
             hub.card_answer(Answer {

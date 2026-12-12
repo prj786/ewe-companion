@@ -10,8 +10,19 @@ use serde_json::{Value, json};
 use crate::client;
 
 const VERBS: &[&str] = &[
-    "status", "say", "ask", "find", "key", "history", "sessions", "jump", "agents", "version",
-    "help", "debug",
+    "status",
+    "say",
+    "ask",
+    "find",
+    "key",
+    "history",
+    "sessions",
+    "jump",
+    "agents",
+    "assistant",
+    "version",
+    "help",
+    "debug",
 ];
 
 fn not_running() -> Value {
@@ -118,6 +129,7 @@ pub fn run(argv: &[String]) -> Value {
             )
         }
         "key" => key(&a),
+        "assistant" => assistant(&a),
         "version" | "--version" | "-V" => json!({"ok": true, "version": VERSION}),
         "help" | "--help" | "-h" => json!({
             "ok": true, "version": VERSION, "verbs": VERBS,
@@ -130,6 +142,10 @@ pub fn run(argv: &[String]) -> Value {
                 "agents list | install claude | uninstall claude | doctor | usage claude on|off",
                 "statusline   (Claude Code's status line relay, for plan usage)",
                 "hook claude [<Event>]   (the Claude Code relay; reads the hook payload on stdin)",
+                "assistant [status|on|off|pause|resume|brief|checkin|routines|log|discover|forget]",
+                "assistant task <words> | stop <run> | connector <name> on|off | rule forget <tool>",
+                "assistant item run|dismiss <id> | routine delete|pause|resume|run <id>",
+                "mcp --token <t>   (the Assistant's tools for its Claude Code run; MCP over stdio)",
                 "debug card permission|question|note   (needs a daemon started with EWE_COMPANION_DEBUG=1)",
                 "debug answer <card> <action> [answers-json]",
                 "debug run <command> [args-json]   (a button's click: a row's Copy, Open …)",
@@ -137,6 +153,48 @@ pub fn run(argv: &[String]) -> Value {
         }),
         other => json!({"ok": false, "error": format!("unknown verb: {other}"), "verbs": VERBS}),
     }
+}
+
+/// `ewe-companion assistant …`: Shaun's Assistant from a terminal.
+fn assistant(a: &Args) -> Value {
+    let act = a.words.first().copied().unwrap_or("status");
+    let rest = a.words.get(1..).unwrap_or(&[]).join(" ");
+    let args = match act {
+        "task" => {
+            if rest.trim().is_empty() {
+                return json!({"ok": false, "error": "assistant task needs words: what to do"});
+            }
+            json!({"act": "task", "text": rest})
+        }
+        "stop" => json!({"act": "stop", "id": rest}),
+        "connector" => {
+            // the last word is on/off; the name may have spaces ("Google Drive")
+            let mut w: Vec<&str> = a.words.get(1..).unwrap_or(&[]).to_vec();
+            let on = match w.last() {
+                Some(&"on") => true,
+                Some(&"off") => false,
+                _ => return json!({"ok": false, "error": "assistant connector <name> on|off"}),
+            };
+            w.pop();
+            json!({"act": "connector", "name": w.join(" "), "on": on})
+        }
+        "rule" => match a.words.get(1..) {
+            Some(["forget", tool]) => json!({"act": "rule", "tool": tool, "do": "forget"}),
+            _ => return json!({"ok": false, "error": "assistant rule forget <tool>"}),
+        },
+        "item" => match a.words.get(1..) {
+            Some([what, id]) => json!({"act": "item", "id": id, "do": what}),
+            _ => return json!({"ok": false, "error": "assistant item run|dismiss <id>"}),
+        },
+        "routine" => match a.words.get(1..) {
+            Some([what, id]) => json!({"act": "routine", "id": id, "do": what}),
+            _ => {
+                return json!({"ok": false, "error": "assistant routine delete|pause|resume|run <id>"});
+            }
+        },
+        other => json!({"act": other}),
+    };
+    ask_within("assistant", args, Duration::from_secs(10))
 }
 
 fn debug(a: &Args) -> Value {
@@ -169,6 +227,8 @@ fn debug(a: &Args) -> Value {
                 Duration::from_secs(130),
             )
         }
+        // the cards waiting (their ids, for debug answer)
+        Some("pending") => ask("debug.pending", json!({})),
         // the Undo click on a reply
         Some("undo") => {
             let Some(token) = a.words.get(1) else {

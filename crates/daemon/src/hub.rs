@@ -50,6 +50,10 @@ struct Inner {
     glance: Value,
     /// Claude plan usage from the status-line relay
     usage: Value,
+    /// the Assistant's cards, waiting on the user's click: kept apart from
+    /// `waits`, so locking the screen or the island going does not answer
+    /// them (they are not an agent's hook that can ask in a terminal)
+    asks: HashMap<String, oneshot::Sender<Answer>>,
 }
 
 /// Turns of chat kept as context for the model.
@@ -74,6 +78,8 @@ pub enum Undo {
     /// several things done at once ("dnd on and a 25 minute timer"): put
     /// back in reverse order
     Many(Vec<Undo>),
+    /// a routine the Assistant was given: deleted
+    Routine(String),
 }
 
 /// A shell command offered in the chat, waiting for the user's click.
@@ -100,6 +106,10 @@ pub struct Hub {
     pub wait: std::time::Duration,
     /// wakes the timer scheduler when a timer is set or cancelled
     pub timers: tokio::sync::Notify,
+    /// Shaun's Assistant: its runs, tokens and view (docs/ASSISTANT.md)
+    pub assistant: Mutex<crate::assistant::Live>,
+    /// wakes the Assistant's scheduler
+    pub assistant_wake: tokio::sync::Notify,
 }
 
 /// How long a session stays listed after its last event.
@@ -121,6 +131,8 @@ impl Hub {
             debug,
             wait: crate::server::WAIT,
             timers: tokio::sync::Notify::new(),
+            assistant: Mutex::new(crate::assistant::Live::default()),
+            assistant_wake: tokio::sync::Notify::new(),
         }
     }
 
@@ -178,6 +190,7 @@ impl Hub {
     }
 
     pub fn snapshot(&self) -> Value {
+        let assistant = self.assistant.lock().map(|a| a.view()).unwrap_or_default();
         let g = self.lock();
         let cut = now_s() - SESSION_HOURS * 3600;
         let mut sessions: Vec<&Session> = g.sessions.values().filter(|s| s.updated > cut).collect();
@@ -192,6 +205,7 @@ impl Hub {
             "glance": g.glance,
             "usage": live_usage(&g.usage),
             "game_mode": ewe_game_on().unwrap_or(g.game.is_some()),
+            "assistant": assistant,
         })
     }
 
@@ -263,14 +277,34 @@ impl Hub {
         }
     }
 
-    /// A human's answer. A hook waiting on the card gets it; a card nobody
-    /// waits on (a debug card, a note) just closes.
+    /// An Assistant card: shown like any card, answered only by a click
+    /// (or closed by [`Hub::end_ask`] when its run ends or the Assistant
+    /// goes off).
+    pub fn add_ask(&self, card: Card) -> oneshot::Receiver<Answer> {
+        let (tx, rx) = oneshot::channel();
+        self.lock().asks.insert(card.id.clone(), tx);
+        self.add_card(card, None);
+        rx
+    }
+
+    /// The Assistant's card is done with: whoever waits on it hears "gone",
+    /// and it leaves the island.
+    pub fn end_ask(&self, id: &str, reason: &str) {
+        self.lock().asks.remove(id);
+        self.close_card(id, reason, None);
+    }
+
+    /// A human's answer. A hook waiting on the card gets it, or the
+    /// Assistant's gate; a card nobody waits on (a debug card, a note) just
+    /// closes.
     pub fn card_answer(&self, ans: Answer) {
-        let tx = self
-            .lock()
-            .waits
-            .get_mut(&ans.id)
-            .and_then(|w| w.answer.take());
+        let tx = {
+            let mut g = self.lock();
+            match g.waits.get_mut(&ans.id).and_then(|w| w.answer.take()) {
+                Some(tx) => Some(tx),
+                None => g.asks.remove(&ans.id),
+            }
+        };
         match tx {
             Some(tx) => {
                 let _ = tx.send(ans);
@@ -623,6 +657,11 @@ impl Hub {
         }
     }
 
+    /// The Claude plan's weekly window, in percent, while it is fresh.
+    pub fn plan_used(&self) -> Option<f64> {
+        live_usage(&self.lock().usage)["seven_day"]["pct"].as_f64()
+    }
+
     pub fn session(&self, id: &str) -> Option<Session> {
         self.lock().sessions.get(id).cloned()
     }
@@ -691,7 +730,7 @@ fn finished_line(s: &Session) -> String {
 pub fn presence(cards: &[Card], sessions: &[&Session]) -> &'static str {
     if cards
         .iter()
-        .any(|c| c.kind == "permission" || c.kind == "question")
+        .any(|c| c.kind == "permission" || c.kind == "question" || c.kind == "assistant")
         || sessions.iter().any(|s| s.state == "waiting")
     {
         "waiting"

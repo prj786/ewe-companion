@@ -421,6 +421,18 @@ async fn undo_one(hub: &Arc<Hub>, u: Undo) -> Reply {
                 ..Default::default()
             }
         }
+        Undo::Routine(id) => {
+            let ok = crate::assistant::delete_routine(hub, &id);
+            Reply {
+                kind: if ok { "done" } else { "error" },
+                text: if ok {
+                    "Deleted the routine".into()
+                } else {
+                    "That routine is gone already".into()
+                },
+                ..Default::default()
+            }
+        }
         Undo::Many(all) => {
             let mut replies = Vec::new();
             for u in all.into_iter().rev() {
@@ -562,6 +574,13 @@ pub async fn answer_with(hub: &Arc<Hub>, text: &str, sink: Option<&Sink>) -> Rep
     // ("open the pod bay doors": no such app) is a question after all; its
     // line is kept in case nothing else has an answer either
     let mut missed: Option<String> = None;
+    // Shaun's Assistant: the user's own words only (never a model's
+    // ACTION, which goes through the catalog); what it shows stays out of
+    // the conversation (`private`)
+    if let Some(r) = crate::assistant::chat(hub, text).await {
+        hub.chat_push(text, r.private.as_deref().unwrap_or(&r.text));
+        return r;
+    }
     if intent::about_page(text) {
         return about_page(hub, text, sink).await;
     }
