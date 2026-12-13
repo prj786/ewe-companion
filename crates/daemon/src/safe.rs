@@ -95,6 +95,13 @@ async fn call(hub: &Hub, args: &[&str]) -> Result<Value, Fail> {
     }
 }
 
+/// ewe Safe is installed: is a safe set up here? (`summary`'s `set_up`;
+/// the setup ideas.) `None`: not installed, or no answer.
+pub async fn set_up(hub: &Hub) -> Option<bool> {
+    bin()?;
+    call(hub, &["summary"]).await.ok()?.get("set_up")?.as_bool()
+}
+
 /// A failure, said on the island; a locked safe offers *Unlock Safe*,
 /// with the command that was waiting for it.
 fn failed_with(f: Fail, then: Option<Call>) -> Outcome {

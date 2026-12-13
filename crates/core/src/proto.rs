@@ -181,6 +181,25 @@ pub struct AssistantMsg {
     pub on: Option<bool>,
 }
 
+/// The island's (or the CLI's) word about "What you can do", the setup
+/// ideas (docs/PROTOCOL.md): `check` · `do` · `later` · `never` · `reset`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct AdviceMsg {
+    pub act: String,
+    /// the idea (`game-level-quiet`, `display-refresh:DP-1` …)
+    #[serde(default)]
+    pub id: String,
+}
+
+/// The island's (or the CLI's) word about a watched command:
+/// `stop` · `dismiss`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct JobMsg {
+    pub act: String,
+    #[serde(default)]
+    pub id: String,
+}
+
 /// The island's answer to a card.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct Answer {
@@ -265,6 +284,12 @@ pub enum Inbound {
     /// a switch, a click or a word for Shaun's Assistant
     #[serde(rename = "assistant")]
     Assistant(AssistantMsg),
+    /// "What you can do": check again, Do it, Not now, Don't suggest again
+    #[serde(rename = "advice")]
+    Advice(AdviceMsg),
+    /// a watched command: Stop, or take a finished one off the list
+    #[serde(rename = "job")]
+    Job(JobMsg),
     /// a newer client's message this daemon does not know: ignored
     #[serde(other)]
     Unknown,
@@ -441,5 +466,30 @@ mod tests {
         assert_eq!(v["type"], "peek");
         assert_eq!(v["v"], 1);
         assert_eq!(v["line"], "a\nb");
+    }
+
+    #[test]
+    fn advice_and_job_messages_decode() {
+        assert_eq!(
+            decode(r#"{"v":1,"type":"advice","act":"do","id":"display-refresh:DP-1"}"#).unwrap(),
+            Inbound::Advice(AdviceMsg {
+                act: "do".into(),
+                id: "display-refresh:DP-1".into()
+            })
+        );
+        assert_eq!(
+            decode(r#"{"type":"advice","act":"check"}"#).unwrap(),
+            Inbound::Advice(AdviceMsg {
+                act: "check".into(),
+                id: String::new()
+            })
+        );
+        assert_eq!(
+            decode(r#"{"type":"job","act":"stop","id":"j1"}"#).unwrap(),
+            Inbound::Job(JobMsg {
+                act: "stop".into(),
+                id: "j1".into()
+            })
+        );
     }
 }

@@ -172,6 +172,7 @@ fn risky_rules() -> &'static [Rule] {
             (r"\b(chmod|chown)\b", "It changes who can read or change files."),
             (r"\bdd\b", "It writes raw data."),
             (r"\bcrontab\s+-r\b", "It deletes your scheduled jobs."),
+            (r"\bfind\b.*\s-(delete|exec|execdir|ok|okdir|fprint0?|fprintf|fls)\b", "It deletes files or runs a program on each file it finds."),
         ]
         .into_iter()
         .map(|(p, why)| Rule { re: Regex::new(p).expect("risky rule"), why })
@@ -437,9 +438,15 @@ mod tests {
             "~/.config/hypr/scripts/power.sh reboot",
             "~/.config/hypr/scripts/power.sh logout",
             "gio trash --empty",
+            "find ~/old-build -delete",
+            "find . -name '*.o' -exec rm {} ;",
+            "find /tmp -type f -execdir chmod 777 {} +",
+            "find ~ -ok rm {} ;",
         ] {
             assert!(risky(c), "{c}: {:?}", assess(c));
         }
+        // a find that only lists is fine
+        assert!(fine("find ~/Downloads -name '*.iso'"));
     }
 
     #[test]

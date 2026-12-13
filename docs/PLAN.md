@@ -1853,6 +1853,77 @@ rules and protocol: `docs/ASSISTANT.md`.
       injected instructions); web search and asked-for page reads instead.
 - **Gate:** the owner's word: "release it, so i can test it" (2026-12-12).
 
+### P2.14 — "What you can do" and the terminal Shaun watches (L), owner ask 2026-12-13 — built, unreleased
+
+Two powers on `feat/advisor-terminal` (both repos), 0.5 to be.
+
+- [x] **Setup ideas** (`core/advisor.rs`, `daemon/advisor.rs`, migration
+      005): 14 rules over optional facts (ewe-game, ewe-power, ewe-conf,
+      hyprctl, /sys, fwupd, Safe, ewe Sync), a look two minutes after the
+      first start with each deployed ewe version, after updates and on
+      demand ("what can I do", the panel), a count-only notification, Do it
+      (ewe-conf with Undo, a Settings page, a proposal), Not now, Don't
+      suggest again. Checked: unit tests per rule, `tests/advisor.sh`, the
+      harness against this machine's real tools (read only: 7 ideas, the
+      laptop on Ultra among them).
+- [x] **Watched commands** (`daemon/jobs.rs`): a Run past 8 s is a job
+      (lines, Stop, 30 minutes, a notification with no content, Shaun's
+      words, a model's explanation of a failure); In terminal watched
+      through `script`; output cleaned (`core/redact.rs`) in the runtime
+      dir for three hours. Checked: `tests/advisor.sh` with bash's `read -s`
+      for a password prompt, typed at it and ahead of it.
+- [x] **The Assistant's terminal** (`core/inspect.rs`, `mcp__shaun__run`,
+      `mcp__shaun__job`) and its **setup check** (kind `setup`): checked in
+      `tests/assistant.sh` against the fake claude.
+- [x] **Island** (plugin 0.9 to be): What you can do, Commands, the
+      command card's words, the watched `term`, the list quick action.
+      Checked in the harness at 1.8 (dark).
+- [x] **An independent security review** (2026-12-13): twelve findings,
+      most reproduced, all fixed with a regression test each: flag values
+      that hid files (`--color`), `ewe-*` by prefix, the card's folder,
+      a run's end killing the user's command, env and command lines in
+      systemctl/journalctl reads, setup runs with connectors and no plan
+      pause, redaction gaps, typed-ahead passwords in any language, the
+      power idea's `mode`, documented reads that were carded, reworded ideas
+      unmarked, suggestions over the budget. Reads now run in bubblewrap.
+- [x] **Its adversarial re-check** (2026-12-14, against b7da772): five
+      more, each reproduced by the reviewer's harness and now a regression
+      test. Process command lines (`systemctl status` printed the run's
+      token in Claude Code's `--mcp-config`, a canary's `--pw`): `status`,
+      `loginctl` and process listings are no reads, the token lives in a
+      0600 file (`mcp --token-file`), quoted long hex is dotted. Secrets in
+      settings folders: kitty and environment.d (and GTK, mpv, quickshell,
+      fastfetch, user-dirs) left `CONFIG_OK`; redact.rs learned `_pass`,
+      `_pw`, `NAME,value`, `key "value"`, `--pw`, URL passwords, `Basic`.
+      Refusal by raw text: it now reads the command as a shell would (and
+      inside `bash -c`), judges globs and `$X` by what they could become,
+      and follows symlinks (at the click too). The sandbox: `/run` empty
+      (no DNS, no session bus, no transient units outside it, no Hyprland
+      or Shaun socket), its own `/dev`, no bus/Wayland variables, one socket
+      back per program that needs it; `systemctl` and `hyprctl` argv rebuilt.
+      `ewe-conf get` of listed keys only; `ip`, `findmnt`, `/proc/mounts`
+      and `/proc/net` (the sandbox's own) gone; `/etc` an explicit list.
+- [x] **The final adversarial pass** (2026-12-14, against bd48cda): six
+      more, each a regression test. journalctl: units are services, sockets
+      and timers only (never `user@…`, slices, scopes, sessions, `run-…`,
+      sudo/polkit/logind/sshd), no `-g`, rebuilt `-o short-iso`, and a
+      filter stage drops sudo's, pkexec's, polkit's and logins' lines.
+      Every `ewe-companion` in a line is checked, and the island's IPC
+      target too. Shaun's runtime folder (typed keys, tokens) is refused.
+      Inline code (`python -c`, `perl -e`, awk/sed that run or read, a
+      shell's `-c` with expansions), pipes into interpreters and whole-home
+      reads (`grep -r ~`, `tar ~`, `rsync ~`) are refused, so the refused
+      list in ASSISTANT.md is exactly what the code refuses. redact.rs:
+      `password X`, `curl -u`, `smbclient -U`, `redis-cli -a`, `7z -p`,
+      `unzip -P`, `htpasswd -b`, `echo X | sudo -S`, `wtype`, a bare hex
+      line. nmcli's argv is rebuilt; Hyprland gets its request socket only;
+      the system bus goes through an `xdg-dbus-proxy` filter that lets reads
+      pass (systemd, NetworkManager, power profiles) and nothing else.
+      Found on the way: a command suggestion's Run deadlocked the daemon.
+- [ ] A watched `sudo` in a real kitty with the owner's password; a real
+      Assistant command card; the setup check with real Claude Code; light
+      mode in the harness; CI's bubblewrap on the GitHub runner.
+
 ### P3 — notifications (L), crosses repos and merges as one wave
 
 - [ ] **ewe:** Plugin API 4 `Shell` members + host `apiVersions [2,3,4]`;
@@ -2194,3 +2265,42 @@ Run `project-map/.vault/vault-check.sh --diagrams` after each.
   so Claude asks in its terminal. An Assistant run has no terminal: its
   cards live in `Hub.asks`, untouched by that, and end only by a click, the
   run's end, the Assistant going off, or 30 minutes.
+- **Never probe sudo with a made-up password** (2026-12-13): two failed
+  tries went to faillock while testing what `script` keeps. Test silent
+  prompts with `read -s`.
+- **`script` keeps its own header (with the command) and type-ahead echo**
+  (2026-12-13): a password typed before sudo's prompt shows in the log.
+  `jobs::clean_lines` drops the header, says a prompt in words and leaves
+  out the line before it; the raw log goes when the job ends.
+- **Output needs its own secret check** (2026-12-13): the user-text one
+  dotted out version strings; `core/redact.rs` looks for what secrets look
+  like instead.
+- **Parse flags like getopt, and sandbox anyway** (the security review,
+  2026-12-13): a hand-made option parser let `--color` swallow the next
+  word, and a history file passed unchecked. The parser was fixed, every
+  file operand checked twice, and every read runs in bubblewrap (no
+  network, a read-only root, a home of settings folders only), so the next
+  slip still cannot read a secret.
+- **Allowlists are exact, never by prefix**: `ewe-setup status` redeploys.
+- **A sandbox is what it hides, and `/run` is most of it** (the
+  adversarial re-check, 2026-12-14): a read-only root with no network
+  still answered DNS through resolved's socket, started a program outside
+  itself through the session bus, and reached Hyprland and Shaun. Hide
+  `/run` whole and give each program back the one socket it needs.
+- **Command lines are not private**: anything a process gets on its argv
+  (a token, a `--pw`) is one `systemctl status` away. Secrets go in files
+  only the user can read, and no read lists processes.
+- **A socket given back is all of that service** (the final pass): a
+  read-only argv does not make the system bus read-only; a filter in front
+  of it (`xdg-dbus-proxy --filter`) does, and costs one process per read.
+- **A "unit" can be a whole journal**: `user@1000.service` holds every
+  process of the session. Allow kinds of units, not names, and filter the
+  output by who logged it.
+- **Click every button a test can reach**: a command suggestion's Run
+  had never been pressed in a test, and its store guard (held through an
+  `if let` block) deadlocked the daemon the first time.
+- **Refuse what a shell would read, not what was typed**: quotes,
+  backslashes, globs, `$X` and symlinks all turned a refused name into an
+  allowed card until the check read the command like a shell and followed
+  every path.
+

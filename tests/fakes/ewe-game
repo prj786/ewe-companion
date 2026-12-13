@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+"""A stand-in for ewe's ewe-game, for the companion's tests: the real one
+changes the owner's power profile, Hyprland and GameMode. `status` prints
+$EWE_FAKE_DIR/game.json when it exists, else the owner's laptop as
+measured on 2026-12-13, in the gaming wave's shape (level ultra written
+in ewe.conf, the external display resolved, no variable refresh there, no
+frame cap (null), games windowed, MangoHud ready, ntsync not loaded). `on` and
+`off` are logged and answered, never done. Every call goes to game.log."""
+import json
+import os
+import sys
+
+D = os.environ.get("EWE_FAKE_DIR") or f"/tmp/ewe-companion-fakes-{os.getuid()}"
+os.makedirs(D, exist_ok=True)
+argv = sys.argv[1:]
+with open(os.path.join(D, "game.log"), "a") as f:
+    f.write(json.dumps(argv) + "\n")
+path = os.path.join(D, "game.json")
+try:
+    st = json.load(open(path))
+except (OSError, ValueError):
+    st = {"ok": True, "on": False, "level": "ultra", "effective_level": "ultra", "reasons": [],
+          "since": None, "steps": [], "auto": True, "close_apps": True, "laptop": True,
+          "display": "DP-1", "fullscreen": False, "fps_cap": None, "fps_cap_ready": True,
+          "fps_cap_why": "", "windowed_apps": [],
+          "ready": {"gamemode": True, "boost_allowed": True, "gamemode_ini": True, "mangohud": True, "ntsync": False},
+          "displays": [
+              {"name": "eDP-1", "description": "Samsung Display Corp. 0x419D", "width": 2880, "height": 1800,
+               "refresh": 120.0, "scale": 1.8, "vrr_capable": True, "vrr": False, "external": False},
+              {"name": "DP-1", "description": "Samsung Electric Company LS27D60xU HNBXC00938", "width": 2560,
+               "height": 1440, "refresh": 59.95, "scale": 1.0, "vrr_capable": False, "vrr": False, "external": True}]}
+verb = argv[0] if argv else "status"
+if verb == "status":
+    print(json.dumps(st))
+elif verb in ("on", "off", "toggle"):
+    print(json.dumps({"ok": True, "on": verb == "on", "fake": True}))
+else:
+    print(json.dumps({"ok": False, "error": "the fake does not know " + verb, "code": "usage"}))

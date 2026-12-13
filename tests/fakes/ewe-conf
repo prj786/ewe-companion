@@ -3,7 +3,7 @@
 writes the owner's ewe.conf (and syncs it). It keeps a few keys in
 $EWE_FAKE_DIR/conf.json (desktop.bar.collapse false by default) and logs
 every call to conf.log. `get` prints the bare value (as the real one does),
-`set` prints nothing."""
+`set` and `unset` print nothing."""
 import json
 import os
 import sys
@@ -28,4 +28,7 @@ elif argv[:1] == ["set"] and len(argv) == 3:
         conf[argv[1]] = json.loads(argv[2])
     except ValueError:
         conf[argv[1]] = argv[2]
+    json.dump(conf, open(path, "w"))
+elif argv[:1] == ["unset"] and len(argv) == 2:
+    conf.pop(argv[1], None)
     json.dump(conf, open(path, "w"))

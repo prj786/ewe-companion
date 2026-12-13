@@ -12,8 +12,8 @@ pkgname=ewe-companion
 # -beta, an Arch pkgver may not hold a hyphen; 0.1.0beta sorts below 0.1.0
 # under vercmp). The archive is addressed by the TAG, so the source URL and
 # the directory follow _tag, never pkgver.
-_tag=v0.4.0-beta
-pkgver=0.4.0beta
+_tag=v0.5.0-beta
+pkgver=0.5.0beta
 pkgrel=1
 pkgdesc="ewe-companion — answer your AI agents from the ewe desktop's island; the daemon, CLI and hook relay"
 arch=('x86_64' 'aarch64')
@@ -32,6 +32,8 @@ optdepends=(
   'ffmpeg: "why will this not play" reads a file with ffprobe'
   'plocate: the finder also finds files its walk cannot reach in time'
   'man-db: "man rsync" reads manual pages (without it, a program'"'"'s --help)'
+  'bubblewrap: the Assistant'"'"'s read-only looks run at once, in a sandbox (without it, they ask first)'
+  'xdg-dbus-proxy: the Assistant'"'"'s looks at system services go through a read-only D-Bus filter (without it, they ask first)'
 )
 makedepends=('rust' 'cargo')
 # Arch's makepkg LTO breaks linking some crates' assembly (see Komble's

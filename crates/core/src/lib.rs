@@ -20,10 +20,17 @@
 //!
 //! - [`assistant`]: Shaun's Assistant (docs/ASSISTANT.md): the gate that
 //!   sees every tool call, the cards' words, routines, the prompts.
+//! - [`inspect`]: the read-only commands the Assistant may run without a
+//!   card (an allowlist, parsed into argv: never a shell).
+//! - [`advisor`]: "What you can do": setup ideas for this computer from
+//!   the facts the daemon reads.
+//! - [`redact`]: secrets out of what a command printed, before the island
+//!   or a model sees it.
 //!
 //! Pure code only: no I/O beyond reading the environment, so every rule here
 //! is unit-tested.
 
+pub mod advisor;
 pub mod assistant;
 pub mod calc;
 pub mod claude;
@@ -31,6 +38,7 @@ pub mod commands;
 pub mod dates;
 pub mod find;
 pub mod id;
+pub mod inspect;
 pub mod intent;
 pub mod knowledge;
 pub mod lang;
@@ -38,6 +46,7 @@ pub mod media;
 pub mod paths;
 pub mod persona;
 pub mod proto;
+pub mod redact;
 pub mod shell;
 pub mod trim;
 pub mod typo;

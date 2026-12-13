@@ -24,11 +24,8 @@ const LINES: usize = 12;
 
 pub struct Ran {
     pub ok: bool,
-    /// the exit code, or None when it was stopped
-    pub code: Option<i32>,
     /// the last lines of what it printed
     pub output: String,
-    pub timed_out: bool,
 }
 
 pub async fn run(hub: &Arc<Hub>, command: &str) -> Ran {
@@ -53,9 +50,7 @@ pub async fn run(hub: &Arc<Hub>, command: &str) -> Ran {
         Err(e) => {
             return Ran {
                 ok: false,
-                code: None,
                 output: format!("bash would not start: {e}"),
-                timed_out: false,
             };
         }
     };
@@ -88,9 +83,7 @@ pub async fn run(hub: &Arc<Hub>, command: &str) -> Ran {
             let code = status.ok().and_then(|s| s.code());
             Ran {
                 ok: code == Some(0),
-                code,
                 output: tail(&buf),
-                timed_out: false,
             }
         }
         Err(_) => {
@@ -100,9 +93,7 @@ pub async fn run(hub: &Arc<Hub>, command: &str) -> Ran {
             }
             Ran {
                 ok: false,
-                code: None,
-                output: String::new(),
-                timed_out: true,
+                output: "It took too long, so it was stopped.".into(),
             }
         }
     }

@@ -1,7 +1,10 @@
-//! `ewe-companion mcp --token <t>`: the MCP server a run of Shaun's
+//! `ewe-companion mcp --token-file <path>`: the MCP server a run of Shaun's
 //! Assistant starts (docs/ASSISTANT.md). Claude Code speaks JSON-RPC to it
 //! on stdin/stdout, one message per line; like `hook`, it is not a JSON-out
-//! verb.
+//! verb. The run's one-time token is read from a 0600 file in the daemon's
+//! private runtime folder, so it is on no command line (every process of
+//! the user's can read those, and `systemctl status` prints them).
+//! `--token <t>` still works, for a hand-made test.
 //!
 //! Three tools, each one socket request to the daemon with the run's
 //! one-time token:
@@ -11,6 +14,9 @@
 //!   user with a card, or refuses. With no daemon the answer is deny.
 //! - `facts`: this computer's own news for the brief (nothing secret).
 //! - `suggest`: a row with Do it, for runs that may only read.
+//! - `run`: one command; the daemon decides (a read runs, anything else is
+//!   the user's card or, in a run that only reads, a suggestion).
+//! - `job`: a command this run started, still running or ended.
 //!
 //! Each call runs on its own thread: a card may wait half an hour for the
 //! user, and the run's other calls must not queue behind it.
@@ -26,13 +32,23 @@ use crate::client;
 
 /// The longest the gate may take: a card's wait and a minute more.
 const GATE_WAIT: Duration = Duration::from_secs(assistant::ASK_WAIT_S + 60);
+/// The run tool: a card's wait, the two minutes it waits for the command,
+/// and a minute more.
+const RUN_WAIT: Duration = Duration::from_secs(assistant::ASK_WAIT_S + 180);
 
 fn token_of(args: &[String]) -> String {
-    args.iter()
-        .position(|a| a == "--token")
-        .and_then(|i| args.get(i + 1))
-        .cloned()
-        .unwrap_or_default()
+    let after = |flag: &str| {
+        args.iter()
+            .position(|a| a == flag)
+            .and_then(|i| args.get(i + 1))
+            .cloned()
+    };
+    if let Some(path) = after("--token-file") {
+        return std::fs::read_to_string(path)
+            .map(|t| t.trim().to_string())
+            .unwrap_or_default();
+    }
+    after("--token").unwrap_or_default()
 }
 
 fn ask_daemon(verb: &str, args: Value, wait: Duration) -> Option<Value> {
@@ -74,11 +90,31 @@ fn call(token: &str, params: &Value) -> Value {
         },
         "suggest" => match ask_daemon(
             "assistant.suggest",
-            json!({"token": token, "title": a["title"], "detail": a["detail"], "request": a["request"]}),
+            json!({"token": token, "title": a["title"], "detail": a["detail"], "request": a["request"],
+                   "command": a["command"], "page": a["page"], "advice": a["advice"]}),
             Duration::from_secs(5),
         ) {
             Some(v) if v["ok"] == true => text(v["text"].as_str().unwrap_or("Saved."), false),
             Some(v) => text(v["error"].as_str().unwrap_or("Not saved."), true),
+            None => text("Shaun is not running.", true),
+        },
+        // no daemon: nothing runs
+        "run" => match ask_daemon(
+            "assistant.run",
+            json!({"token": token, "command": a["command"], "why": a["why"], "folder": a["folder"]}),
+            RUN_WAIT,
+        ) {
+            Some(v) if v["ok"] == true => text(v["text"].as_str().unwrap_or(""), false),
+            Some(v) => text(v["error"].as_str().unwrap_or("Not run."), true),
+            None => text("Shaun is not running, so nothing runs.", true),
+        },
+        "job" => match ask_daemon(
+            "assistant.job",
+            json!({"token": token, "id": a["id"]}),
+            Duration::from_secs(90),
+        ) {
+            Some(v) if v["ok"] == true => text(v["text"].as_str().unwrap_or(""), false),
+            Some(v) => text(v["error"].as_str().unwrap_or("No such job."), true),
             None => text("Shaun is not running.", true),
         },
         other => text(&format!("No tool called {other}."), true),
@@ -165,7 +201,7 @@ mod tests {
             .iter()
             .map(|x| x["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names, ["approve", "facts", "suggest"]);
+        assert_eq!(names, ["approve", "facts", "suggest", "run", "job"]);
         assert!(
             answer(
                 "t",
@@ -193,5 +229,12 @@ mod tests {
         );
         let d: Value = serde_json::from_str(r["content"][0]["text"].as_str().unwrap()).unwrap();
         assert_eq!(d["behavior"], "deny");
+        // and no command runs
+        let r = call(
+            "t",
+            &json!({"name": "run", "arguments": {"command": "touch /tmp/ewe-companion-mcp-test", "why": "x"}}),
+        );
+        assert_eq!(r["isError"], true);
+        assert!(!std::path::Path::new("/tmp/ewe-companion-mcp-test").exists());
     }
 }

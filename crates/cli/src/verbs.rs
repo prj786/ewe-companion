@@ -20,6 +20,9 @@ const VERBS: &[&str] = &[
     "jump",
     "agents",
     "assistant",
+    "advice",
+    "jobs",
+    "job",
     "version",
     "help",
     "debug",
@@ -130,6 +133,23 @@ pub fn run(argv: &[String]) -> Value {
         }
         "key" => key(&a),
         "assistant" => assistant(&a),
+        // "What you can do": the setup ideas
+        "advice" => {
+            let act = a.words.first().copied().unwrap_or("state");
+            let id = a.words.get(1).copied().unwrap_or("");
+            // a check reads ewe-game, hyprctl, fwupd …: give it time
+            ask_within(
+                "advice",
+                json!({"act": act, "id": id}),
+                Duration::from_secs(40),
+            )
+        }
+        // watched commands
+        "jobs" => ask("jobs", json!({})),
+        "job" => match a.words.as_slice() {
+            [act, id] => ask("job", json!({"act": act, "id": id})),
+            _ => json!({"ok": false, "error": "job stop|dismiss <id>"}),
+        },
         "version" | "--version" | "-V" => json!({"ok": true, "version": VERSION}),
         "help" | "--help" | "-h" => json!({
             "ok": true, "version": VERSION, "verbs": VERBS,
@@ -145,6 +165,8 @@ pub fn run(argv: &[String]) -> Value {
                 "assistant [status|on|off|pause|resume|brief|checkin|routines|log|discover|forget]",
                 "assistant task <words> | stop <run> | connector <name> on|off | rule forget <tool>",
                 "assistant item run|dismiss <id> | routine delete|pause|resume|run <id>",
+                "advice [state|check|do|later|never|reset] [<id>]   (\"What you can do\": setup ideas for this computer)",
+                "jobs | job stop|dismiss <id>   (watched commands)",
                 "mcp --token <t>   (the Assistant's tools for its Claude Code run; MCP over stdio)",
                 "debug card permission|question|note   (needs a daemon started with EWE_COMPANION_DEBUG=1)",
                 "debug answer <card> <action> [answers-json]",

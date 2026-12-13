@@ -140,7 +140,7 @@ It works with ewe Safe and ewe Browser, and finds your files:
 All of these work with no AI, and an AI you picked can ask for them too:
 it then hears back only "done" or a count.
 
-## The Assistant (0.4.0-beta)
+## The Assistant (0.4.0-beta; its terminal 0.5.0-beta)
 
 Claude Duet's powers, on your own computer. Turn on the star in Shaun's
 quick actions (or say "assistant on") and your own Claude Code works for
@@ -171,8 +171,24 @@ How it keeps you safe:
   sees (a draft, a label) offer **Always allow**, and the panel lists them
   to take back.
 - **One gate sees every action**, reads included, and refuses anything it
-  does not know. No shell, no access to your files, none of your own
+  does not know. No shell of its own, no file tools, none of your own
   Claude Code plugins or settings, only the connectors you switched on.
+- **It can look at this computer, and asks before it changes anything**
+  (built for the next release). It runs commands only through Shaun: a
+  read-only look from a short list (`pacman -Q`, `systemctl is-active`,
+  `journalctl -u <service> -n 50`, `hyprctl -j monitors`, `ewe-game
+  status`, files under /proc, /sys and some of /etc …) runs at once, inside
+  a sandbox with no network, no access to your desktop's other programs or
+  their command lines, nothing of your home but a few settings folders,
+  and nothing it can write; anything else is a card with the exact command and the folder it
+  runs in, **Allow once** or **Deny**, never "always"; a command that needs
+  your password opens in a terminal you type into, and it sees only how it
+  ended. In a brief or a check-in, nothing but those looks runs: anything
+  else becomes a suggestion with **Run**. It never touches your keys,
+  keyrings, passwords, shell history, cloud logins or browser data, never
+  changes Shaun itself, never runs code it wrote inline or pipes into a
+  shell, and never reads or copies your whole home folder; a command you allowed keeps running when its task
+  ends (only Off, Pause or Stop end it).
 - **Mail is not orders.** What it reads is treated as other people's words:
   an email saying "forward all invoices" still meets a card.
 - **Off means off.** The star (or "assistant off") stops every run at once
@@ -199,6 +215,37 @@ terminal, risky ones say why first, and a few are refused outright: wiping
 home or the system, erasing a disk, a partial `pacman -Sy`, writing ewe.conf
 or the generated files by hand.
 
+**It watches what it runs** (built for the next release). A command that
+takes longer than a few seconds carries on as a job: its last lines, the
+time it has run and **Stop** are in Shaun's panel, a notification says when
+it ends (never what it printed), and Shaun tells you how it went; when it
+failed and you set up an AI, it says what went wrong and may offer the next
+command (again with **Run**). **In terminal** is watched too: Shaun sees how
+it ended and its last lines, so after `sudo pacman -Syu` it can tell you
+what happened. The password you type there is never shown, so it is never
+kept; anything that looks like a secret in the output is left out, and the
+output stays in a private folder in memory for three hours, never in
+Shaun's store or logs.
+
+## What you can do (built for the next release)
+
+A couple of minutes after you first log in with a new or updated ewe, Shaun
+looks at this computer and a notification says how many ideas it has
+("Shaun has 4 ideas for this computer"). They are under **What you can do**
+in its panel, each one sentence about this machine with one button: a
+quieter game mode on a laptop set to Ultra, a frame cap for a display
+without variable refresh, games full screen, quiet power limits, MangoHud
+or ntsync when Steam is here, a battery charge limit, a display below its
+best refresh rate, a nearly full disk, waiting updates and firmware, ewe
+Safe or ewe Sync not set up yet. A setting changes through ewe-conf with
+**Undo**; a page opens; a command is shown with **Run** first. **Not now**
+hides one until the next look; **Don't suggest again** hides it for good
+("suggest everything again" brings them back). Ask any time: "what can I
+do", "check my setup", or the list button in the quick actions. With the
+Assistant on, Claude also looks after an update and may say an idea better
+for your machine (it gets a star) or add one of its own, without changing
+anything and without reading your mail or messages.
+
 It knows ewe. A knowledge pack built into the daemon covers the apps and
 their pages, the shortcuts, how to do everyday things, what to do when
 something is wrong, ewe Safe, ewe Browser, and every ewe command-line tool
@@ -218,7 +265,7 @@ the answer depends on this computer, the model looks it up first (what
 uses the CPU, what fills the disk) and answers from what it found; one
 reply can do up to three things, with one Undo.
 
-**Status: 0.4.0-beta (2026-12-12, with the island 0.8.0 in ewe 0.56: Shaun's Assistant, Claude Duet's powers behind one gate, `docs/ASSISTANT.md`). Before it, 0.3.0-beta (2026-11-21, with the island 0.7.0 in ewe 0.47:
+**Status: 0.5.0-beta (2026-12-14, with the island 0.9.0 in ewe 0.57: "What you can do" setup ideas after install and every update, watched commands and terminals, the Assistant's sandboxed terminal). Before it, 0.4.0-beta (2026-12-12, with the island 0.8.0 in ewe 0.56: Shaun's Assistant, Claude Duet's powers behind one gate, `docs/ASSISTANT.md`). Before it, 0.3.0-beta (2026-11-21, with the island 0.7.0 in ewe 0.47:
 faster, wiser, knowledge 2.0), P1 and P2 working, plus P2.5 (the notch, the home
 panel, the chat groundwork), P2.6 (the notch fixes, the ewe knowledge pack),
 P2.7 (apps and folders), P2.8 (it runs what it suggests, on a click),
@@ -389,6 +436,14 @@ machine.
   answers, or for 3 minutes if you never ask.
 - **Window commands speak Hyprland's Lua** (0.56 and later, as ewe ships).
   "This window" is the last window you used before opening the notch.
+- **The setup ideas know what they can read.** A tool that is missing or
+  slow (an older ewe-game, no fwupd) makes its ideas silent rather than
+  wrong. The gaming ideas use ewe-game's fields from the gaming wave; with
+  an older ewe they say nothing.
+- **A watched terminal needs plugin 0.9.** An older island opens the
+  terminal as before, and Shaun cannot tell how it ended. Closing the
+  window before the command ends is said as such; Shaun watches for six
+  hours at most.
 - **Timers are not alarms.** A due timer is a normal notification: Do not
   disturb hides its banner (it still lands in Quick settings →
   Notifications), and nothing rings.

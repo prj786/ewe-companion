@@ -13,6 +13,13 @@ jobs:
           components: rustfmt, clippy
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets --locked -- -D warnings
+      # the Assistant's reads run in bubblewrap (docs/ASSISTANT.md 13), the
+      # system bus through xdg-dbus-proxy: the runner needs both, with
+      # unprivileged user namespaces allowed
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap xdg-dbus-proxy
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          bwrap --ro-bind / / --unshare-net --die-with-parent -- true
       - run: cargo test --locked
       - run: cargo build --locked
       # the hook relay's fail-safes, end to end over a real socket
@@ -29,3 +36,7 @@ jobs:
       # drafts only, the kill switch, no content in logs (a fake claude starts
       # the real `ewe-companion mcp`; never a real login)
       - run: tests/assistant.sh
+      # "What you can do" (the setup ideas) and watched commands: Do it with
+      # Undo, jobs, a watched terminal that never keeps a typed password
+      # (fakes for ewe-game, ewe-power, ewe-conf, hyprctl, fwupdmgr)
+      - run: tests/advisor.sh
