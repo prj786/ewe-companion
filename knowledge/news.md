@@ -14,6 +14,10 @@
      only: the companion picks the topic for the installed version itself.
      Comments never reach a model. -->
 
+## What's new in ewe 0.57
+keys: ewe 0.57, version 0.57, 0.57 update
+Released 14 December 2026 as ewe 0.57.0-beta, with Shaun 0.5 (ewe-companion 0.5.0-beta) and ewe Settings 0.29. Games behave like games: a Steam game opens fullscreen on the game display (your external screen when one is connected), its frames go straight to the screen, and an optional frame rate cap keeps a screen without variable refresh smooth (Settings, Power, Gaming). Game mode's new Auto level is quiet on a laptop (Balanced) and full speed on a desktop (Ultra). On Intel laptops, quiet power limits hold Balanced at the processor's base power like Windows does: on for new installs, and one switch in Settings, Power for computers that updated. The memory meter shows how much memory graphics use. Shaun has "What you can do": after an install and after every update he checks this computer and suggests settings, each with Do it and Undo. Commands Shaun runs keep going with their output in his panel and a Stop button, and a command in a terminal is watched too, without ever seeing your password. The Assistant can look at the system on its own inside a sealed sandbox; anything that changes the computer is a card with the exact command.
+
 ## What's new in ewe 0.56
 keys: ewe 0.56, version 0.56, 0.56 update
 Released 12 December 2026 as ewe 0.56.0-beta, with Shaun 0.4 (ewe-companion 0.4.0-beta). Shaun has an Assistant, Claude Duet's powers on your own computer: turn on the star in Shaun's quick actions and your own Claude Code, with the apps you connected on claude.ai, briefs you each morning, checks in every few hours with only what is urgent, runs routines you describe ("every friday at 3 pm, list what I committed to this week") and does tasks in the background ("assistant, …"). Before it sends, shares, changes or deletes anything, a card shows exactly what, with Allow once and Deny; it has no shell and no access to your files, and "assistant off" stops everything at once.

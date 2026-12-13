@@ -140,7 +140,7 @@ It works with ewe Safe and ewe Browser, and finds your files:
 All of these work with no AI, and an AI you picked can ask for them too:
 it then hears back only "done" or a count.
 
-## The Assistant (0.4.0-beta)
+## The Assistant (0.4.0-beta; its terminal 0.5.0-beta)
 
 Claude Duet's powers, on your own computer. Turn on the star in Shaun's
 quick actions (or say "assistant on") and your own Claude Code works for
@@ -265,7 +265,7 @@ the answer depends on this computer, the model looks it up first (what
 uses the CPU, what fills the disk) and answers from what it found; one
 reply can do up to three things, with one Undo.
 
-**Status: 0.4.0-beta (2026-12-12, with the island 0.8.0 in ewe 0.56: Shaun's Assistant, Claude Duet's powers behind one gate, `docs/ASSISTANT.md`). Before it, 0.3.0-beta (2026-11-21, with the island 0.7.0 in ewe 0.47:
+**Status: 0.5.0-beta (2026-12-14, with the island 0.9.0 in ewe 0.57: "What you can do" setup ideas after install and every update, watched commands and terminals, the Assistant's sandboxed terminal). Before it, 0.4.0-beta (2026-12-12, with the island 0.8.0 in ewe 0.56: Shaun's Assistant, Claude Duet's powers behind one gate, `docs/ASSISTANT.md`). Before it, 0.3.0-beta (2026-11-21, with the island 0.7.0 in ewe 0.47:
 faster, wiser, knowledge 2.0), P1 and P2 working, plus P2.5 (the notch, the home
 panel, the chat groundwork), P2.6 (the notch fixes, the ewe knowledge pack),
 P2.7 (apps and folders), P2.8 (it runs what it suggests, on a click),

@@ -50,7 +50,7 @@ the bar fold by asking (proposals with Undo).
 
 This repo is the Rust half: the daemon `ewe-companiond`, the CLI and hook
 relay `ewe-companion`, the knowledge pack, the Claude Code plugin, packaging
-and tests. Version **0.4.0-beta** (2026-12-12: Shaun's Assistant, Claude Duet's powers behind one gate, `docs/ASSISTANT.md`; the plugin 0.8.0 in ewe 0.56); 0.3.0-beta (2026-11-21: faster, wiser, knowledge 2.0; the plugin 0.7.0 in ewe 0.47); first released as
+and tests. Version **0.5.0-beta** (2026-12-14: "What you can do" setup ideas and the terminal Shaun watches, `docs/ASSISTANT.md` rules 13–14; the plugin 0.9.0 in ewe 0.57); 0.4.0-beta (2026-12-12: Shaun's Assistant, Claude Duet's powers behind one gate, `docs/ASSISTANT.md`; the plugin 0.8.0 in ewe 0.56); 0.3.0-beta (2026-11-21: faster, wiser, knowledge 2.0; the plugin 0.7.0 in ewe 0.47); first released as
 0.1.0-beta on 2026-10-17 (the package in [ewe]; the plugin in ewe
 0.29.0-beta, 0.5.0 in ewe 0.30.0-beta). P1 is done, P2 works end
 to end with a few tasks left, P2.5 to P2.8 are done (2026-10-14), and P2.9
@@ -221,7 +221,7 @@ harness and read the screenshot before you report.
 
 ```
 Cargo.toml              workspace: crates/core, crates/daemon, crates/cli; pinned deps
-VERSION                 0.4.0-beta (every binary reports it)
+VERSION                 0.5.0-beta (every binary reports it)
 crates/core/            companion-core: pure code, no I/O, every rule unit-tested
   src/lib.rs            the module list
   src/proto.rs          the socket protocol: Inbound messages, Card, Action, Peek, Env; decode(), line()
