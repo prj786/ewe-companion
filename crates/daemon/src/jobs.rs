@@ -969,6 +969,115 @@ pub struct Needs {
     pub devices: Vec<String>,
     pub env: Vec<(String, String)>,
     pub own_pids: bool,
+    /// the system bus, through [`BUS_RULES`]' filter only
+    pub bus: bool,
+    /// the filter's socket, bound at `/run/dbus/system_bus_socket` (set by
+    /// [`run_read`] once the filter runs)
+    pub bus_socket: Option<String>,
+}
+
+/// What a read may ask of the system bus (xdg-dbus-proxy `--filter`):
+/// systemd's unit lists, states and properties; NetworkManager's objects
+/// and its connections' settings (never their secrets); the power
+/// profiles' properties. Nothing that starts, stops, sets or switches:
+/// those calls never reach a service (`bus_reads_pass_the_filter_and_nothing_else`).
+pub const BUS_RULES: &[&str] = &[
+    "--call=org.freedesktop.systemd1=org.freedesktop.systemd1.Manager.GetUnit@/org/freedesktop/systemd1",
+    "--call=org.freedesktop.systemd1=org.freedesktop.systemd1.Manager.LoadUnit@/org/freedesktop/systemd1",
+    "--call=org.freedesktop.systemd1=org.freedesktop.systemd1.Manager.ListUnits@/org/freedesktop/systemd1",
+    "--call=org.freedesktop.systemd1=org.freedesktop.systemd1.Manager.ListUnitsFiltered@/org/freedesktop/systemd1",
+    "--call=org.freedesktop.systemd1=org.freedesktop.systemd1.Manager.ListUnitsByPatterns@/org/freedesktop/systemd1",
+    "--call=org.freedesktop.systemd1=org.freedesktop.systemd1.Manager.ListUnitsByNames@/org/freedesktop/systemd1",
+    "--call=org.freedesktop.systemd1=org.freedesktop.systemd1.Manager.ListUnitFiles@/org/freedesktop/systemd1",
+    "--call=org.freedesktop.systemd1=org.freedesktop.systemd1.Manager.ListUnitFilesByPatterns@/org/freedesktop/systemd1",
+    "--call=org.freedesktop.systemd1=org.freedesktop.systemd1.Manager.GetUnitFileState@/org/freedesktop/systemd1",
+    "--call=org.freedesktop.systemd1=org.freedesktop.systemd1.Manager.ListJobs@/org/freedesktop/systemd1",
+    "--call=org.freedesktop.systemd1=org.freedesktop.systemd1.Manager.GetDefaultTarget@/org/freedesktop/systemd1",
+    "--call=org.freedesktop.systemd1=org.freedesktop.DBus.Properties.Get@/org/freedesktop/systemd1",
+    "--call=org.freedesktop.systemd1=org.freedesktop.DBus.Properties.GetAll@/org/freedesktop/systemd1",
+    "--call=org.freedesktop.systemd1=org.freedesktop.DBus.Properties.Get@/org/freedesktop/systemd1/*",
+    "--call=org.freedesktop.systemd1=org.freedesktop.DBus.Properties.GetAll@/org/freedesktop/systemd1/*",
+    "--call=org.freedesktop.NetworkManager=org.freedesktop.DBus.ObjectManager.GetManagedObjects@/org/freedesktop",
+    "--call=org.freedesktop.NetworkManager=org.freedesktop.NetworkManager.GetPermissions@/org/freedesktop/NetworkManager",
+    "--call=org.freedesktop.NetworkManager=org.freedesktop.NetworkManager.Settings.Connection.GetSettings@/org/freedesktop/NetworkManager/Settings/*",
+    "--call=org.freedesktop.NetworkManager=org.freedesktop.DBus.Properties.Get@/org/freedesktop/NetworkManager",
+    "--call=org.freedesktop.NetworkManager=org.freedesktop.DBus.Properties.GetAll@/org/freedesktop/NetworkManager",
+    "--call=org.freedesktop.NetworkManager=org.freedesktop.DBus.Properties.Get@/org/freedesktop/NetworkManager/*",
+    "--call=org.freedesktop.NetworkManager=org.freedesktop.DBus.Properties.GetAll@/org/freedesktop/NetworkManager/*",
+    "--broadcast=org.freedesktop.NetworkManager=*",
+    "--call=net.hadess.PowerProfiles=org.freedesktop.DBus.Properties.Get@/net/hadess/PowerProfiles",
+    "--call=net.hadess.PowerProfiles=org.freedesktop.DBus.Properties.GetAll@/net/hadess/PowerProfiles",
+    "--call=org.freedesktop.UPower.PowerProfiles=org.freedesktop.DBus.Properties.Get@/org/freedesktop/UPower/PowerProfiles",
+    "--call=org.freedesktop.UPower.PowerProfiles=org.freedesktop.DBus.Properties.GetAll@/org/freedesktop/UPower/PowerProfiles",
+];
+
+/// The folder the bus filter's sockets live in: Shaun's runtime folder
+/// (0700; no read's sandbox sees `/run`), a private temporary one in unit
+/// tests.
+fn bus_dir() -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let d = if cfg!(test) {
+        std::env::temp_dir().join(format!("ewe-companion-bus-test-{}", std::process::id()))
+    } else {
+        companion_core::paths::socket_path()?
+            .parent()?
+            .join("ewe-companion")
+            .join("bus")
+    };
+    if let Some(parent) = d.parent()
+        && !cfg!(test)
+        && (std::fs::create_dir(parent).is_ok() || parent.is_dir())
+    {
+        let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+    }
+    if std::fs::create_dir(&d).is_ok() || d.is_dir() {
+        let _ = std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700));
+    }
+    companion_core::paths::dir_is_private(&d).then_some(d)
+}
+
+/// The system bus through a filter, for one read: `xdg-dbus-proxy` with
+/// [`BUS_RULES`], its socket in [`bus_dir`]; it dies when this is dropped.
+pub struct BusFilter {
+    _child: tokio::process::Child,
+    pub socket: PathBuf,
+}
+
+impl Drop for BusFilter {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.socket);
+    }
+}
+
+/// Start the bus filter; `Err` when it cannot run (no xdg-dbus-proxy, no
+/// private folder): the read is then a card, never the bare bus.
+pub async fn bus_filter() -> Result<BusFilter, String> {
+    let proxy = crate::context::tool("xdg-dbus-proxy")
+        .ok_or("No D-Bus filter (xdg-dbus-proxy) for reads of the system bus here.")?;
+    let dir = bus_dir().ok_or("No private folder for the D-Bus filter.")?;
+    let socket = dir.join(format!("{}.sock", new_id("b")));
+    let child = Command::new(proxy)
+        .arg("unix:path=/run/dbus/system_bus_socket")
+        .arg(&socket)
+        .arg("--filter")
+        .args(BUS_RULES)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|_| "The D-Bus filter did not start.".to_string())?;
+    let f = BusFilter {
+        _child: child,
+        socket,
+    };
+    for _ in 0..100 {
+        if f.socket.exists() {
+            return Ok(f);
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    Err("The D-Bus filter did not start.".into())
 }
 
 /// The one socket or file each profile needs, nothing more: the session
@@ -984,8 +1093,9 @@ pub fn needs(profile: Profile, rt: &str, hypr: &str) -> Needs {
     };
     let runtime = |n: &mut Needs| n.env.push(("XDG_RUNTIME_DIR".into(), rt.into()));
     let hyprland = |n: &mut Needs| {
+        // its request socket only: never the folder (its log stays out)
         if rt_ok && hypr_ok {
-            n.binds.push(format!("{rt}/hypr/{hypr}"));
+            n.binds.push(format!("{rt}/hypr/{hypr}/.socket.sock"));
             n.env
                 .push(("HYPRLAND_INSTANCE_SIGNATURE".into(), hypr.to_string()));
         }
@@ -994,8 +1104,9 @@ pub fn needs(profile: Profile, rt: &str, hypr: &str) -> Needs {
         Profile::Plain => {}
         Profile::Udev => n.binds.push("/run/udev/data".into()),
         Profile::Journal => n.binds.push("/run/log/journal".into()),
+        // the system bus only through a filter that lets reads pass
         Profile::SystemBus | Profile::EwePower => {
-            n.binds.push("/run/dbus/system_bus_socket".into());
+            n.bus = true;
             n.binds.push("/run/systemd/system".into());
             if profile == Profile::EwePower {
                 n.binds.push("/run/ewe-power".into());
@@ -1071,6 +1182,9 @@ pub fn sandbox_argv(
     }
     for b in &needs.binds {
         push(&["--ro-bind-try", b, b]);
+    }
+    if let Some(s) = &needs.bus_socket {
+        push(&["--ro-bind", s, "/run/dbus/system_bus_socket"]);
     }
     push(&[
         "--unshare-net",
@@ -1149,20 +1263,37 @@ pub async fn run_read(
     let hide = hidden_dirs(home);
     let rt = std::env::var("XDG_RUNTIME_DIR").unwrap_or_default();
     let hypr = hub.env().hypr;
+    let mut first = needs(read.profile, &rt, &hypr);
+    // the system bus: through the filter, or not at all
+    let filter = if first.bus {
+        let f = bus_filter().await?;
+        first.bus_socket = Some(f.socket.to_string_lossy().to_string());
+        Some(f)
+    } else {
+        None
+    };
     let stages: Stages = read
         .stages
         .iter()
         .enumerate()
         .map(|(i, argv)| {
-            let n = if i == 0 {
-                needs(read.profile, &rt, &hypr)
+            if i == 0 {
+                sandbox_argv(&bwrap, home, &hide, &env, &first, argv)
             } else {
-                needs(Profile::Plain, &rt, &hypr)
-            };
-            sandbox_argv(&bwrap, home, &hide, &env, &n, argv)
+                sandbox_argv(
+                    &bwrap,
+                    home,
+                    &hide,
+                    &env,
+                    &needs(Profile::Plain, &rt, &hypr),
+                    argv,
+                )
+            }
         })
         .collect();
-    Ok(run_argv_stages(&stages, cwd, wall).await)
+    let out = run_argv_stages(&stages, cwd, wall).await;
+    drop(filter);
+    Ok(out)
 }
 
 // ── saying how it went ──────────────────────────────────────────────────────
@@ -1779,6 +1910,149 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn bus_reads_pass_the_filter_and_nothing_else() {
+        // the final adversarial pass (2026-12-14): the system bus was given
+        // back whole to systemctl and nmcli. It goes through xdg-dbus-proxy
+        // now, and only reads pass. Probes that are harmless even if they
+        // passed (a connectivity check, a suspend question)
+        let Some(_) = sandbox() else {
+            eprintln!("no working bwrap here: skipped");
+            return;
+        };
+        if crate::context::tool("xdg-dbus-proxy").is_none()
+            || !Path::new("/run/dbus/system_bus_socket").exists()
+        {
+            eprintln!("no xdg-dbus-proxy or system bus here: skipped");
+            return;
+        }
+        let h = hub();
+        let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
+        let cwd = std::env::temp_dir();
+        let run = |argv: &[&str]| {
+            let h = h.clone();
+            let (home, cwd) = (home.clone(), cwd.clone());
+            let argv: Vec<String> = argv.iter().map(|x| x.to_string()).collect();
+            async move {
+                let r = companion_core::inspect::Read {
+                    stages: vec![argv],
+                    files: vec![],
+                    profile: Profile::SystemBus,
+                };
+                let (code, out) = run_read(&h, &r, &cwd, &home, Duration::from_secs(15))
+                    .await
+                    .unwrap();
+                (code, String::from_utf8_lossy(&out).to_string())
+            }
+        };
+        let (code, out) = run(&[
+            "systemctl",
+            "--no-pager",
+            "show",
+            "dbus.service",
+            "-p",
+            "LoadState",
+        ])
+        .await;
+        assert_eq!(code, Some(0), "{out}");
+        assert!(out.contains("LoadState="), "{out}");
+        let (code, out) = run(&[
+            "busctl",
+            "--system",
+            "call",
+            "org.freedesktop.systemd1",
+            "/org/freedesktop/systemd1",
+            "org.freedesktop.systemd1.Manager",
+            "GetUnit",
+            "s",
+            "dbus.service",
+        ])
+        .await;
+        assert_eq!(code, Some(0), "a read passes: {out}");
+        for probe in [
+            vec![
+                "busctl",
+                "--system",
+                "call",
+                "org.freedesktop.login1",
+                "/org/freedesktop/login1",
+                "org.freedesktop.login1.Manager",
+                "CanSuspend",
+            ],
+            vec![
+                "busctl",
+                "--system",
+                "call",
+                "org.freedesktop.NetworkManager",
+                "/org/freedesktop/NetworkManager",
+                "org.freedesktop.NetworkManager",
+                "CheckConnectivity",
+            ],
+            vec![
+                "busctl",
+                "--system",
+                "call",
+                "org.freedesktop.DBus",
+                "/org/freedesktop/DBus",
+                "org.freedesktop.DBus",
+                "ListNames",
+            ],
+        ] {
+            let (code, out) = run(&probe).await;
+            assert!(
+                code != Some(0) || !out.contains("org.freedesktop.login1"),
+                "{probe:?} passed the filter: {out}"
+            );
+            if probe[4] != "/org/freedesktop/DBus" {
+                assert_ne!(code, Some(0), "{probe:?} passed the filter: {out}");
+            }
+        }
+        // its socket goes with the read
+        let left = bus_dir()
+            .map(|d| std::fs::read_dir(d).map(|r| r.count()).unwrap_or(0))
+            .unwrap_or(0);
+        assert_eq!(left, 0, "the filter's socket was left behind");
+    }
+
+    #[tokio::test]
+    async fn the_journal_filter_drops_sudo_as_grep_runs_it() {
+        // the filter Shaun adds after every journalctl, run as it runs
+        let Some(_) = sandbox() else {
+            eprintln!("no working bwrap here: skipped");
+            return;
+        };
+        let h = hub();
+        let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
+        let lines = [
+            "2026-12-13T21:46:30+04:00 emoh sudo[123]:   you : TTY=pts/1 ; COMMAND=/usr/bin/x --pw CANARY-SUDO",
+            "2026-12-13T21:46:31+04:00 emoh pkexec[9]: you: Executing command [COMMAND=/usr/bin/y CANARY-PKEXEC]",
+            "2026-12-13T21:46:32+04:00 emoh NetworkManager[812]: <info> KEPT-NM",
+            "2026-12-13T21:46:33+04:00 emoh kernel: KEPT-KERNEL",
+        ];
+        let mut printf = vec!["printf".to_string(), "%s\\n".to_string()];
+        printf.extend(lines.iter().map(|l| l.to_string()));
+        let r = companion_core::inspect::Read {
+            stages: vec![printf, companion_core::inspect::journal_filter()],
+            files: vec![],
+            profile: Profile::Plain,
+        };
+        let (_, out) = run_read(
+            &h,
+            &r,
+            &std::env::temp_dir(),
+            &home,
+            Duration::from_secs(10),
+        )
+        .await
+        .unwrap();
+        let out = String::from_utf8_lossy(&out);
+        assert!(!out.contains("CANARY"), "{out}");
+        assert!(
+            out.contains("KEPT-NM") && out.contains("KEPT-KERNEL"),
+            "{out}"
+        );
+    }
+
     #[test]
     fn each_profile_gets_one_socket_and_never_the_session_bus() {
         let rt = "/run/user/1000";
@@ -1820,10 +2094,18 @@ mod tests {
                 ..Default::default()
             }
         );
+        // Hyprland's request socket, never its folder (its log)
         assert_eq!(
             needs(Profile::Hyprland, rt, "abc_1").binds,
-            ["/run/user/1000/hypr/abc_1"]
+            ["/run/user/1000/hypr/abc_1/.socket.sock"]
         );
+        // the system bus only through the filter
+        for p in [Profile::SystemBus, Profile::EwePower] {
+            let n = needs(p, rt, "");
+            assert!(n.bus && n.bus_socket.is_none(), "{p:?}");
+            assert!(!n.binds.iter().any(|b| b.contains("dbus")), "{p:?}");
+        }
+        assert!(!needs(Profile::Plain, rt, "").bus);
         // a signature that climbs is no signature
         assert!(needs(Profile::Hyprland, rt, "../../x").binds.is_empty());
         assert_eq!(

@@ -223,7 +223,7 @@ right pages). Without `man-db` (this box), `man_page` answers from
 
 ## tests/assistant.sh
 
-Shaun's Assistant end to end (docs/ASSISTANT.md), 132 checks (it needs a
+Shaun's Assistant end to end (docs/ASSISTANT.md), 136 checks (it needs a
 working `bwrap`: the reads run in it). The fake
 `claude` (tests/fakes/claude) is an Assistant run when it is given
 `--permission-prompt-tool`: it starts the real `ewe-companion mcp` its
@@ -269,7 +269,16 @@ environment.d's settings and `ewe-conf get` of a section (no reads), and
 `hyprland.conf` with an `env = SMTP_PASS,…` and a `--pw` (read, cleaned);
 a canary process with `--pw` and a URL password runs throughout; no canary
 may reach the model or the log; and a suggestion's Run is judged again at
-the click (a symlink made after it was saved). A setup
+the click (a symlink made after it was saved). The final adversarial
+pass's probes (2026-12-14), in a third check-in: a second `ewe-companion`
+after `status ;`, `qs ipc call ewe.companion`, a watched terminal's typed
+keys and a run's token in Shaun's runtime folder, `python3 -c`, `base64 -d
+| bash`, `grep -r … ~` and `tar c ~` are refused at the gate; `journalctl -u
+user@1000.service -g COMMAND=` is no read; a settings read still runs. The
+daemon's unit tests run the journal filter as grep runs it, and the system
+bus through the D-Bus filter (`bus_reads_pass_the_filter_and_nothing_else`:
+systemd's reads pass; logind, NetworkManager's `CheckConnectivity` and the
+bus's `ListNames` do not; skipped without `xdg-dbus-proxy`). A setup
 check after an ewe update (the daemon restarted with a new
 `$EWE_HOME/VERSION`): the Setup part of `facts`, an idea said better with its
 action unchanged and marked, its own command and page as ideas, no mail read

@@ -62,6 +62,46 @@ const SECRET_NAMES: &[&str] = &[
     "pass", "pw", "pwd", "passwd", "pin", "otp", "auth", "bearer", "session",
 ];
 
+/// Words after "password" that make it a sentence, not a value.
+const PROSE: &[&str] = &[
+    "for",
+    "is",
+    "was",
+    "below",
+    "above",
+    "again",
+    "and",
+    "or",
+    "to",
+    "the",
+    "a",
+    "an",
+    "of",
+    "in",
+    "on",
+    "not",
+    "required",
+    "incorrect",
+    "changed",
+    "expired",
+    "updated",
+    "set",
+    "prompt",
+    "authentication",
+    "agent",
+    "manager",
+    "store",
+    "field",
+    "please",
+    "with",
+    "from",
+    "has",
+    "will",
+    "must",
+    "you",
+    "your",
+];
+
 /// Flags whose value is a secret.
 const SECRET_FLAGS: &[&str] = &[
     "--token",
@@ -353,25 +393,128 @@ pub fn line(l: &str) -> String {
     if assigns_secret(l) {
         return "(a line that looked like a secret was left out)".into();
     }
+    // a key, a token, a run's token alone on a line
+    let t = l.trim();
+    if t.len() >= 32 && t.chars().all(|c| c.is_ascii_hexdigit()) {
+        return l.replace(t, "••••");
+    }
     let l = url_passwords(l);
     let words: Vec<&str> = l.split(' ').collect();
+    // each word's program name: past a path and leading punctuation
+    // (`hl.exec_once("mysql -p…")`, `/usr/bin/curl`)
     let low: Vec<String> = words
         .iter()
-        .map(|w| w.rsplit('/').next().unwrap_or(w).to_lowercase())
+        .map(|w| {
+            w.rsplit(['/', '(', '"', '\'', '=', '`'])
+                .next()
+                .unwrap_or(w)
+                .to_lowercase()
+        })
         .collect();
-    // mysql -pS3cret, sshpass -p S3cret
-    let p_flag = low
-        .iter()
-        .any(|w| ["mysql", "mariadb", "mysqldump", "mysqladmin", "sshpass"].contains(&w.as_str()));
+    let has = |names: &[&str]| low.iter().any(|w| names.contains(&w.as_str()));
+    // mysql -pS3cret, sshpass -p S3cret, 7z -pS3cret
+    let p_flag = has(&[
+        "mysql",
+        "mariadb",
+        "mysqldump",
+        "mysqladmin",
+        "sshpass",
+        "7z",
+        "7za",
+        "7zz",
+        "7zr",
+        "rar",
+        "unrar",
+    ]);
+    // curl -u bob:S3cret
+    let curl = has(&["curl"]);
+    // smbclient -U bob%S3cret
+    let smb = has(&[
+        "smbclient",
+        "rpcclient",
+        "net",
+        "smbget",
+        "smbcacls",
+        "mount.cifs",
+    ]);
+    // redis-cli -a S3cret
+    let redis = has(&["redis-cli", "valkey-cli", "keydb-cli"]);
+    // zip -P S3cret, unzip -P S3cret
+    let zip = has(&["zip", "unzip", "zipcloak"]);
+    // htpasswd -b file bob S3cret: the last word is the password
+    let htpasswd = has(&["htpasswd"])
+        && words
+            .iter()
+            .any(|w| w.starts_with('-') && !w.starts_with("--") && w.contains('b'));
+    // echo S3cret | sudo -S …: what is echoed is a password
+    let sudo_stdin = {
+        static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+        RE.get_or_init(|| {
+            regex::Regex::new(r"\bsudo\b[^|;&]*?\s(?:-[a-zA-Z]*S[a-zA-Z]*|--stdin)(?:\s|$)")
+                .expect("regex")
+        })
+        .is_match(&l)
+    };
     let mut out: Vec<String> = Vec::with_capacity(words.len());
     let mut dot_next = false;
+    // what a typing tool types, what is echoed into `sudo -S`
+    let mut dot_rest = false;
+    // the value after curl's -u (user:password) or smbclient's -U
+    // (user%password)
+    let mut split_next: Option<char> = None;
+    let last_word = words.iter().rposition(|w| !w.is_empty());
     for (i, w) in words.iter().enumerate() {
         if dot_next && !w.is_empty() {
             out.push("••••".into());
             dot_next = false;
             continue;
         }
+        if let Some(sep) = split_next.take()
+            && let Some((user, _)) = w.split_once(sep)
+        {
+            out.push(format!("{user}{sep}••••"));
+            continue;
+        }
         let lw = low[i].as_str();
+        if dot_rest {
+            if *w == "|" || w.starts_with('|') || lw == "sudo" {
+                dot_rest = false;
+            } else if !w.is_empty() && !w.starts_with('-') {
+                out.push("••••".into());
+                continue;
+            }
+        }
+        if ["wtype", "wl-copy", "dotool"].contains(&lw)
+            || (lw == "type" && i > 0 && ["ydotool", "xdotool"].contains(&low[i - 1].as_str()))
+            || (sudo_stdin && (lw == "echo" || lw == "printf"))
+        {
+            out.push(w.to_string());
+            dot_rest = true;
+            continue;
+        }
+        if htpasswd && Some(i) == last_word && i > 0 {
+            out.push("••••".into());
+            continue;
+        }
+        // `… password S3cret` (nmcli, netrc): the word itself (no comma
+        // after it), before a value (not a flag, not a word of a sentence);
+        // `pass` only before a word that is not plain lowercase
+        // (as a command line spells it: lowercase)
+        let bare = w.trim_start_matches(|c: char| is_punct(c));
+        let value_next = words.get(i + 1).is_some_and(|n| {
+            !n.is_empty() && !n.starts_with('-') && !PROSE.contains(&n.to_lowercase().as_str())
+        });
+        if value_next
+            && (["password", "passwd", "psk"].contains(&bare)
+                || (bare == "pass"
+                    && words
+                        .get(i + 1)
+                        .is_some_and(|n| !n.chars().all(|c| c.is_ascii_lowercase()))))
+        {
+            out.push(w.to_string());
+            dot_next = true;
+            continue;
+        }
         // `Authorization: Basic …`, `Bearer …`: the value after it
         let last = lw.rsplit(|c: char| is_punct(c)).next().unwrap_or(lw);
         if (last == "basic" || last == "bearer")
@@ -383,16 +526,41 @@ pub fn line(l: &str) -> String {
             dot_next = true;
             continue;
         }
-        if SECRET_FLAGS.contains(&lw) || (p_flag && lw == "-p") {
+        if SECRET_FLAGS.contains(&lw)
+            || (p_flag && lw == "-p")
+            || (redis && lw == "-a")
+            || (zip && lw == "-p" && w.starts_with("-P"))
+        {
             out.push(w.to_string());
             dot_next = true;
             continue;
         }
-        if let Some((flag, _)) = w.split_once('=')
-            && SECRET_FLAGS.contains(&flag.to_lowercase().as_str())
+        if (curl && ["-u", "--user", "--proxy-user", "-U"].contains(w))
+            || (smb && ["-U", "--user"].contains(w))
         {
-            out.push(format!("{flag}=••••"));
+            out.push(w.to_string());
+            split_next = Some(if curl { ':' } else { '%' });
             continue;
+        }
+        if let Some((flag, value)) = w.split_once('=') {
+            let fl = flag.to_lowercase();
+            if SECRET_FLAGS.contains(&fl.as_str()) {
+                out.push(format!("{flag}=••••"));
+                continue;
+            }
+            let sep = if curl && (fl == "--user" || fl == "--proxy-user") {
+                Some(':')
+            } else if smb && fl == "--user" {
+                Some('%')
+            } else {
+                None
+            };
+            if let Some(sep) = sep
+                && let Some((user, _)) = value.split_once(sep)
+            {
+                out.push(format!("{flag}={user}{sep}••••"));
+                continue;
+            }
         }
         if p_flag && w.starts_with("-p") && w.len() > 2 && !w.starts_with("--") {
             out.push("-p••••".into());
@@ -532,6 +700,57 @@ mod tests {
             "https://github.com/prj786/ewe-companion",
             "monitor=,preferred,auto,1",
             "font_size 11",
+        ] {
+            assert_eq!(line(l), l, "{l}");
+        }
+    }
+
+    #[test]
+    fn the_final_passes_finds_are_dotted() {
+        // the final adversarial pass (2026-12-14): each keeps no canary
+        for l in [
+            "nmcli device wifi connect Home password CANARYwifi1",
+            "machine example.com login bob password CANARYnetrc2",
+            "pass CANARY_pass3",
+            "curl -u bob:CANARYcurl4 https://x/",
+            "curl --user=bob:CANARYcurl5 https://x/",
+            "smbclient //h/s -U bob%CANARYsmb6",
+            "redis-cli -a CANARYredis7 ping",
+            "7z x a.7z -pCANARY7z8",
+            "unzip -P CANARYzip9 a.zip",
+            "htpasswd -b /etc/x bob CANARYht10",
+            "htpasswd -bc /etc/x bob CANARYht11",
+            "echo CANARYsudo12 | sudo -S pacman -Syu",
+            "printf '%s\\n' CANARYsudo13 | sudo --stdin true",
+            "wtype CANARYtype14",
+            "wtype -d 10 CANARY type15",
+            "ydotool type CANARYtype16",
+            r#"hl.exec_once("mysql -pCANARYmysql17 db")"#,
+            "0123456789abcdef0123456789abcdef",
+            "  0123456789abcdef0123456789abcdef0123456789abcdef  ",
+        ] {
+            let r = line(l);
+            assert!(
+                !r.contains("CANARY") && !r.contains("0123456789abcdef0123456789abcdef"),
+                "{l} -> {r}"
+            );
+        }
+        // and the user part stays (it says which login)
+        assert_eq!(
+            line("curl -u bob:CANARY4 https://x/"),
+            "curl -u bob:•••• https://x/"
+        );
+        assert_eq!(
+            line("smbclient //h/s -U bob%CANARY6"),
+            "smbclient //h/s -U bob%••••"
+        );
+        // what must still pass
+        for l in [
+            "pass the salt",
+            "Wrong password, try again",
+            "curl -s https://example.com",
+            "echo hello world",
+            "unzip -l a.zip",
         ] {
             assert_eq!(line(l), l, "{l}");
         }

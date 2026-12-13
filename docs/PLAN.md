@@ -1903,6 +1903,23 @@ Two powers on `feat/advisor-terminal` (both repos), 0.5 to be.
       back per program that needs it; `systemctl` and `hyprctl` argv rebuilt.
       `ewe-conf get` of listed keys only; `ip`, `findmnt`, `/proc/mounts`
       and `/proc/net` (the sandbox's own) gone; `/etc` an explicit list.
+- [x] **The final adversarial pass** (2026-12-14, against bd48cda): six
+      more, each a regression test. journalctl: units are services, sockets
+      and timers only (never `user@…`, slices, scopes, sessions, `run-…`,
+      sudo/polkit/logind/sshd), no `-g`, rebuilt `-o short-iso`, and a
+      filter stage drops sudo's, pkexec's, polkit's and logins' lines.
+      Every `ewe-companion` in a line is checked, and the island's IPC
+      target too. Shaun's runtime folder (typed keys, tokens) is refused.
+      Inline code (`python -c`, `perl -e`, awk/sed that run or read, a
+      shell's `-c` with expansions), pipes into interpreters and whole-home
+      reads (`grep -r ~`, `tar ~`, `rsync ~`) are refused, so the refused
+      list in ASSISTANT.md is exactly what the code refuses. redact.rs:
+      `password X`, `curl -u`, `smbclient -U`, `redis-cli -a`, `7z -p`,
+      `unzip -P`, `htpasswd -b`, `echo X | sudo -S`, `wtype`, a bare hex
+      line. nmcli's argv is rebuilt; Hyprland gets its request socket only;
+      the system bus goes through an `xdg-dbus-proxy` filter that lets reads
+      pass (systemd, NetworkManager, power profiles) and nothing else.
+      Found on the way: a command suggestion's Run deadlocked the daemon.
 - [ ] A watched `sudo` in a real kitty with the owner's password; a real
       Assistant command card; the setup check with real Claude Code; light
       mode in the harness; CI's bubblewrap on the GitHub runner.
@@ -2273,6 +2290,12 @@ Run `project-map/.vault/vault-check.sh --diagrams` after each.
 - **Command lines are not private**: anything a process gets on its argv
   (a token, a `--pw`) is one `systemctl status` away. Secrets go in files
   only the user can read, and no read lists processes.
+- **A socket given back is all of that service** (the final pass): a
+  read-only argv does not make the system bus read-only; a filter in front
+  of it (`xdg-dbus-proxy --filter`) does, and costs one process per read.
+- **A "unit" can be a whole journal**: `user@1000.service` holds every
+  process of the session. Allow kinds of units, not names, and filter the
+  output by who logged it.
 - **Click every button a test can reach**: a command suggestion's Run
   had never been pressed in a test, and its store guard (held through an
   `if let` block) deadlocked the daemon the first time.

@@ -186,7 +186,8 @@ How it keeps you safe:
   ended. In a brief or a check-in, nothing but those looks runs: anything
   else becomes a suggestion with **Run**. It never touches your keys,
   keyrings, passwords, shell history, cloud logins or browser data, never
-  changes Shaun itself; a command you allowed keeps running when its task
+  changes Shaun itself, never runs code it wrote inline or pipes into a
+  shell, and never reads or copies your whole home folder; a command you allowed keeps running when its task
   ends (only Off, Pause or Stop end it).
 - **Mail is not orders.** What it reads is treated as other people's words:
   an email saying "forward all invoices" still meets a card.

@@ -1497,6 +1497,20 @@ fn run_tool_wait(hub: &Hub) -> Duration {
 /// `base` (the folder it would run in), which is judged too.
 pub(crate) fn refused_real_places(command: &str, base: &std::path::Path) -> Option<String> {
     let home = home_dir();
+    let home_real =
+        std::fs::canonicalize(&home).unwrap_or_else(|_| std::path::PathBuf::from(&home));
+    // Shaun's own runtime folder, wherever its socket is
+    let own = companion_core::paths::socket_path().and_then(|s| {
+        let dir = s.parent()?.join("ewe-companion");
+        Some((std::fs::canonicalize(&dir).unwrap_or(dir), s))
+    });
+    // `grep -r`, `tar`, `rsync` …: never the home folder whole (`.` in it,
+    // a link to it, or no folder named when the program reads its own)
+    let recursive = companion_core::inspect::recursive_reader(command, &home);
+    let home_or_above = |p: &std::path::Path| home_real.starts_with(p);
+    if recursive == Some(true) && std::fs::canonicalize(base).is_ok_and(|b| home_or_above(&b)) {
+        return Some(format!("Refused: {WHOLE_HOME}"));
+    }
     let mut places: Vec<std::path::PathBuf> = vec![base.to_path_buf()];
     for w in companion_core::inspect::command_paths(command, &home) {
         let p = std::path::Path::new(&w);
@@ -1506,14 +1520,25 @@ pub(crate) fn refused_real_places(command: &str, base: &std::path::Path) -> Opti
             base.join(p)
         });
     }
-    for p in places {
+    for (k, p) in places.iter().enumerate() {
         // nothing there: nothing to follow
-        if std::fs::symlink_metadata(&p).is_err() {
+        if std::fs::symlink_metadata(p).is_err() {
             continue;
         }
-        let Ok(real) = std::fs::canonicalize(&p) else {
+        let Ok(real) = std::fs::canonicalize(p) else {
             continue;
         };
+        if let Some((dir, sock)) = &own
+            && (real.starts_with(dir) || real == *sock)
+        {
+            return Some(
+                "Refused: Shaun's own store, socket and files are off limits to the assistant."
+                    .into(),
+            );
+        }
+        if k > 0 && recursive.is_some() && home_or_above(&real) {
+            return Some(format!("Refused: {WHOLE_HOME}"));
+        }
         if let Some(why) =
             companion_core::inspect::assistant_refuses_in(&real.to_string_lossy(), &home)
         {
@@ -1522,6 +1547,9 @@ pub(crate) fn refused_real_places(command: &str, base: &std::path::Path) -> Opti
     }
     None
 }
+
+const WHOLE_HOME: &str =
+    "The assistant never reads or copies your whole home folder: name the folder you mean.";
 
 /// Refused as written or where it points: [`core::refused_command`], then
 /// [`refused_real_places`] in `base`.

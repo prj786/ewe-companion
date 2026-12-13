@@ -32,6 +32,8 @@ optdepends=(
   'ffmpeg: "why will this not play" reads a file with ffprobe'
   'plocate: the finder also finds files its walk cannot reach in time'
   'man-db: "man rsync" reads manual pages (without it, a program'"'"'s --help)'
+  'bubblewrap: the Assistant'"'"'s read-only looks run at once, in a sandbox (without it, they ask first)'
+  'xdg-dbus-proxy: the Assistant'"'"'s looks at system services go through a read-only D-Bus filter (without it, they ask first)'
 )
 makedepends=('rust' 'cargo')
 # Arch's makepkg LTO breaks linking some crates' assembly (see Komble's

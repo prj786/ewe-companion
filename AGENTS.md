@@ -173,7 +173,7 @@ a tab) becomes a proposal too.
 
 ```sh
 cargo build                                   # debug: target/debug/ewe-companion{,d}
-cargo test                                    # core 171, daemon 96, cli 2 unit tests (the sandbox
+cargo test                                    # core 176, daemon 98, cli 2 unit tests (the sandbox
                                               #   tests need a working bwrap: CI installs it)
 cargo clippy --all-targets -- -D warnings     # CI runs it with --locked
 cargo fmt --all --check
@@ -188,7 +188,7 @@ tests/brain.sh                                # 28 checks: streaming, look-ups (
                                               #   lines, memory in the notes, Claude Code
                                               #   lean and warm (a fake claude)
 tests/relay-failsafe.sh                       # 26 checks: the hook relay's fail-safes
-tests/assistant.sh                            # 132 checks: the Assistant's gate before every tool
+tests/assistant.sh                            # 136 checks: the Assistant's gate before every tool
                                               #   call (a fake claude starts the real `mcp`),
                                               #   cards, Always for drafts only, the kill switch,
                                               #   forged tokens, no content in logs; its terminal
@@ -678,6 +678,25 @@ edits need the release build (the pack is compiled in).
   history. `assistant_refuses_in` reads the command as a shell would (and
   again inside `bash -c '…'`), judges globs and `$X` by what they could
   become, and the daemon follows every path through symlinks.
+- **The last pass found what the first two missed** (2026-12-14, against
+  bd48cda): `journalctl -u user@1000.service` was the whole user journal
+  (sudo's `COMMAND=` lines are logged under `user@1000.service` and a
+  kitty scope); only the first `ewe-companion` in a line was checked;
+  Shaun's runtime folder (typed keys, a run's token) and the island's IPC
+  (`qs ipc call ewe.companion ask …`) were cards; `python3 -c` and `| bash`
+  could not be shown honestly on a card; `grep -r … ~` read everything; and
+  the system bus was given back whole. Journal units are services, sockets
+  and timers only, with a sudo/polkit/login filter stage after every
+  journal read; every name is checked; inline code, pipes into
+  interpreters and whole-home reads are refused; the system bus goes
+  through `xdg-dbus-proxy --filter` (`jobs::BUS_RULES`).
+- **Re-read only what a shell runs:** re-lexing every quoted word as a
+  command turned awk's `'$3 > 1000'` into a `$3` program (an agent?).
+  Only a shell's `-c` value and `eval`/`watch` words are commands again;
+  other quoted words are checked for the places they name only.
+- **"sh" is not a duration:** the prefix parser took words made of
+  `smhd.` as `timeout`'s numbers, so `xargs sh -c` hid its shell. A
+  duration starts with a digit.
 - **Settings folders hold secrets too:** kitty's `remote_control_password`,
   environment.d's `SMTP_PASS=`, Hyprland's `env = SMTP_PASS,…` and an
   `exec-once … --pw …`. kitty and environment.d are no reads; redact.rs

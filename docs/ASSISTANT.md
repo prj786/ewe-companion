@@ -103,33 +103,60 @@ Every rule here is in code and in a test.
     `core/redact.rs`, `daemon/assistant.rs` `run_tool`, `daemon/jobs.rs`).
     "No shell" became: no shell of its own, and every command through one
     tool whose decision is in the daemon, never in the model. Hardened
-    after an independent security review (2026-12-13, twelve findings) and
-    its adversarial re-check (2026-12-14, five more), each a regression
-    test:
-    - **Refused everywhere, before the tool runs** (the gate already, and the
-      tool again; not even a card): `shell::assess`'s Refused list (wiping a
-      disk or home, a partial upgrade, writing ewe.conf, printing a password
-      manager's values); Shaun's own switches (`ewe-companion` other than
-      `status`, its store and socket); another agent (`claude`, `codex`,
-      `opencode` …); and any command that names keys, keyrings, password
-      stores, shell histories, cloud or agent credentials or browser data
-      (`~/.ssh`, `~/.gnupg`, `keyrings`, `.kdbx`, `*_history`, `~/.claude/`,
-      `~/.aws/`, `~/.docker/config`, `~/.kube/`, `rclone/`, `.netrc`,
-      `.pgpass`, `.git-credentials`, `.npmrc`, `/etc/shadow`, a path ending
-      in `/environ` …). Judged three ways (`inspect::assistant_refuses_in`):
-      as written; as a shell reads it (quotes and backslashes gone, `~`,
-      `$HOME`, `${HOME}` and the XDG folders expanded, and a word that a
-      shell or `eval` reads again, `bash -c '…'`, read again, three levels
-      deep), so `cat ~/.cl''aude/…`, `claud''e`, `ewe-compan''ion` and
-      `cat $HOME/.zsh_h\istory` are refused; and, for a word a shell would
-      still expand (a glob, braces, `$X`, `$(…)`, backticks, `$'…'`), by
-      what it could become: `cat ~/.cl*/.credentials.json`, `cat ~/${X}tory`
-      and `$X -p …` are refused, `ls ~/Downloads/*.pdf` is not. Then the
-      daemon follows every path the command names (and its folder) through
+    after an independent security review (2026-12-13, twelve findings), its
+    adversarial re-check (2026-12-14, five more) and a final adversarial
+    pass (2026-12-14, six more), each a regression test. Every command is
+    one of three things, and nothing else:
+    - **Refused, before the tool runs** (the gate already, and the tool
+      again; not even a card, not even after your click), exactly these
+      (`inspect::assistant_refuses_at`):
+      - `shell::assess`'s Refused list (wiping a disk or home, a partial
+        upgrade, writing ewe.conf, printing a password manager's values);
+      - Shaun itself: `ewe-companion` or `ewe-companiond` named anywhere
+        (every time, in every segment) other than as `ewe-companion
+        status`; the island's IPC target `ewe.companion` (`qs ipc call
+        ewe.companion ask "…"` would be your own words in the chat); its
+        store (`companion.db`), its socket, and its runtime folder
+        (`$XDG_RUNTIME_DIR/ewe-companion/`: a watched terminal's typed keys
+        in `jobs/`, a run's token in `runs/`);
+      - another agent (`claude`, `codex`, `opencode`, `gemini`, `aider`,
+        `goose`);
+      - any command that names keys, keyrings, password stores, shell
+        histories, cloud or agent credentials or browser data (`~/.ssh`,
+        `~/.gnupg`, `keyrings`, `.kdbx`, `*_history`, `~/.claude/`,
+        `~/.aws/`, `~/.docker/config`, `~/.kube/`, `rclone/`, `.netrc`,
+        `.pgpass`, `.git-credentials`, `.npmrc`, `/etc/shadow`, a path
+        ending in `/environ` …);
+      - code written inline for an interpreter (`python* -c`, `perl -e/-E`,
+        `ruby -e`, `node -e/-p`, `deno eval`, `lua -e`, `php -r`, awk that
+        reads, writes or runs something (`getline`, `system`, `ENVIRON`,
+        `print >`), sed's `e`, a shell's `-c` with anything but plain words
+        (an expansion, a glob, `eval`, `source`, `base64`), a shell's `-s`,
+        a here-document or a process substitution fed to an interpreter),
+        and anything piped into a shell or an interpreter (`… | bash`,
+        `base64 -d | sh`, `| sudo bash`, `| xargs sh -c`): a card cannot
+        show what these run;
+      - a read or a copy of the whole home folder, or of anything above it
+        (`grep -r … ~`, `rg … ~`, `tar … ~`, `rsync ~/ …`, `zip -r … ~`, `cp
+        -a ~ …`, `find ~ -exec …`, `find ~ | xargs …`, `/`, `/home`; and in
+        the home folder with no folder named, `grep -r` and `rg`).
+
+      Judged as written; as a shell reads it (quotes and backslashes gone,
+      `~`, `$HOME`, `${HOME}`, `$PWD` and the XDG and runtime folders
+      expanded; a shell's `-c` value and `eval`'s and `watch`'s words read
+      again as commands of their own, three levels deep; any other quoted
+      word read again only for the places it names), so `cat
+      ~/.cl''aude/…`, `claud''e`, `ewe-compan''ion` and `cat
+      $HOME/.zsh_h\istory` are refused; and, for a word a shell would still
+      expand (a glob, braces, `$X`, `$(…)`, backticks, `$'…'`), by what it
+      could become: `cat ~/.cl*/.credentials.json`, `cat ~/${X}tory` and
+      `$X -p …` are refused, `ls ~/Downloads/*.pdf` is not. Then the daemon
+      follows every path the command names (and its folder) through
       symlinks and judges where it really points
       (`assistant::refused_real_places`): a link in `~/.config/hypr` to a
-      history is refused, when the command is asked for, when a suggestion
-      is saved, and again when you click its Run.
+      history, a link into Shaun's runtime folder, or `.` in the home for
+      `tar` is refused, when the command is asked for, when a suggestion is
+      saved, and again when you click its Run.
     - **Runs at once only when it is a read, and only in a sandbox**:
       - *Parsed, never a shell*: the command becomes argv stages (no `$`,
         backticks, `;`, `&`, redirections, globs). Flags are parsed like
@@ -144,10 +171,19 @@ Every rule here is in code and in a test.
         -p` with state properties only (never `status`: it prints every
         process of a unit or a slice with its whole command line, a run's
         token or a `--pw` among them; never `Environment=`, `cat` or
-        `show-environment`); `journalctl -u <unit>` (or `-k`) `-n ≤1000`
-        with the short formats only (never the whole journal, `-f`, `-o
-        verbose|json|export`); `hyprctl -j` reads; `nmcli` reads (never
-        `--show-secrets`, never a Wi-Fi scan); `coredumpctl list`;
+        `show-environment`); `journalctl -u <unit>` (or `-k`) `-n ≤1000`,
+        where the unit is a service, a socket or a timer (never the user
+        manager `user@…`, a slice, a scope, a session, a transient `run-…`
+        unit, or sudo's, polkit's, logind's, sshd's or a login's), never
+        searched (`-g`), never followed, never matched by field, read as
+        `-o short-iso` and always followed by a filter Shaun adds that drops
+        every line from sudo, su, pkexec, polkit, doas, run0, sshd, login,
+        the passwd tools and PAM (so sudo's `COMMAND=` lines never pass,
+        whichever unit logged them); `hyprctl -j` reads; `nmcli` reads,
+        rebuilt by Shaun (`-t`, `-f`/`-g` with plain field names that name
+        no secret, `general`, `device [status|show]`, `connection show`,
+        `radio`; never `--show-secrets`/`-s`, never a scan, never a value
+        that starts with `-`); `coredumpctl list`;
         `powerprofilesctl get`; ewe's tools as exact pairs only (`ewe-game
         status`, `ewe-power status`, `ewe-conf get` of one key from a short
         list, never a section: never by prefix, since `ewe-setup` ignores its
@@ -188,16 +224,26 @@ Every rule here is in code and in a test.
         daemon. A program that needs a service gets exactly that one thing
         back, and only the first program of a read (the filters after a pipe
         never): `lsblk` udev's database; `journalctl` and `coredumpctl` the
-        journal's volatile folder; `systemctl`, `nmcli` and
-        `powerprofilesctl` the system bus (and `ewe-power status`
-        `/run/ewe-power`); `hyprctl` this Hyprland's socket folder;
-        `ewe-game status` its state file, that socket folder and
-        `/dev/ntsync`; `systemctl --user` the user manager's private socket.
-        The last is the one exception to the rest: the user manager refuses
-        a caller in another pid namespace, so it keeps the computer's
-        process ids; and for it, as for `systemctl` and `hyprctl`, the argv
-        that runs is rebuilt by Shaun from the parsed verb, unit, properties
-        or read, never the words the model gave
+        journal's volatile folder; `systemctl`, `nmcli`, `powerprofilesctl`
+        and `ewe-power status` (with `/run/ewe-power`) the system bus, but
+        only through a D-Bus filter (`xdg-dbus-proxy --filter`, started for
+        the read and stopped after, `jobs::BUS_RULES`) that lets reads pass
+        and nothing else: systemd's unit lists, states and properties,
+        NetworkManager's objects and its connections' settings (never their
+        secrets), the power profiles' properties; every other call (start,
+        stop, set, switch, another service such as logind) is refused by
+        the filter before it reaches a service
+        (`bus_reads_pass_the_filter_and_nothing_else`; without
+        `xdg-dbus-proxy`, these reads ask first); `hyprctl` this Hyprland's
+        request socket only (never its folder, which holds its log);
+        `ewe-game status` its state file, that socket and `/dev/ntsync`;
+        `systemctl --user` the user manager's private socket. The last is
+        the one exception to the rest: the user manager refuses a caller in
+        another pid namespace, so it keeps the computer's process ids, and
+        nothing filters its socket; its argv, like `systemctl`'s,
+        `journalctl`'s, `nmcli`'s, `hyprctl`'s and `ewe-conf`'s, is rebuilt
+        by Shaun from the parsed verb, unit, properties or read, never the
+        words the model gave
         (`a_read_gets_only_what_it_needs_and_services_get_rebuilt_argv`).
         The session bus, Wayland, PipeWire and Shaun's socket are never
         given back (`each_profile_gets_one_socket_and_never_the_session_bus`).
@@ -207,7 +253,7 @@ Every rule here is in code and in a test.
       (`ewe-companion mcp --token-file …`); both are 0600 in the runs'
       private folder (`$XDG_RUNTIME_DIR/ewe-companion/runs`, 0700, which no
       read's sandbox sees) and go when the run ends.
-    - **Everything else is a card** with the exact command, the folder it
+    - **Everything else asks first: a card** with the exact command, the folder it
       runs in (resolved first: a folder that is not there, or a relative
       one, is an error back to the model and no card), the assistant's
       reason (marked as its words) and the house guard's risk (`find
@@ -232,11 +278,15 @@ Every rule here is in code and in a test.
       `export PGPASSWORD=…`, `SMTP_PASS=`, `DB_PW=`, Hyprland's `env =
       SMTP_PASS,…`, `remote_control_password "…"` included; the value after
       `--token`, `--password`, `--pw`, `--pass` (apart, after `=`, or inside
-      JSON), mysql's or sshpass's `-p`, `Basic` or `Bearer`; a URL's
-      password; token shapes inside JSON, `KEY=value`, paths and URLs
-      (`AKIA…`/`ASIA…` among them); 32 hex digits or more after a quote;
-      card numbers), and marked as data. Commands shown to a model are
-      cleaned the same way.
+      JSON), mysql's, sshpass's, 7z's or rar's `-p`, zip's `-P`,
+      redis-cli's `-a`, curl's `-u user:…` and smbclient's `-U user%…`
+      (the user stays), htpasswd's `-b` password, the word after
+      `password`/`passwd`/`psk` in a command (nmcli, .netrc), what is
+      echoed into `sudo -S` and what `wtype`/`ydotool type` types, `Basic`
+      or `Bearer`; a URL's password; token shapes inside JSON,
+      `KEY=value`, paths and URLs (`AKIA…`/`ASIA…` among them); 32 hex
+      digits or more after a quote or alone on a line; card numbers), and
+      marked as data. Commands shown to a model are cleaned the same way.
     - **Budgets**: 20 commands a run; 30 s for a read, 10 minutes for an
       allowed command, 30 minutes for a watched terminal; the tool answers
       "still running as job …" after two minutes, and `mcp__shaun__job`
