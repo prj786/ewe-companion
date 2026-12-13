@@ -178,6 +178,7 @@ pub async fn confirm(hub: &Arc<Hub>, token: &str, mode: &str) -> Reply {
             &p.command,
             &p.about,
             jobs::Owner::You,
+            None,
             jobs::TERMINAL_WATCH,
         )
         .await

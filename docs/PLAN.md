@@ -1878,9 +1878,17 @@ Two powers on `feat/advisor-terminal` (both repos), 0.5 to be.
 - [x] **Island** (plugin 0.9 to be): What you can do, Commands, the
       command card's words, the watched `term`, the list quick action.
       Checked in the harness at 1.8 (dark).
+- [x] **An independent security review** (2026-12-13): twelve findings,
+      most reproduced, all fixed with a regression test each: flag values
+      that hid files (`--color`), `ewe-*` by prefix, the card's folder,
+      a run's end killing the user's command, env and command lines in
+      systemctl/journalctl reads, setup runs with connectors and no plan
+      pause, redaction gaps, typed-ahead passwords in any language, the
+      power idea's `mode`, documented reads that were carded, reworded ideas
+      unmarked, suggestions over the budget. Reads now run in bubblewrap.
 - [ ] A watched `sudo` in a real kitty with the owner's password; a real
       Assistant command card; the setup check with real Claude Code; light
-      mode in the harness.
+      mode in the harness; CI's bubblewrap on the GitHub runner.
 
 ### P3 — notifications (L), crosses repos and merges as one wave
 
@@ -2233,3 +2241,11 @@ Run `project-map/.vault/vault-check.sh --diagrams` after each.
 - **Output needs its own secret check** (2026-12-13): the user-text one
   dotted out version strings; `core/redact.rs` looks for what secrets look
   like instead.
+- **Parse flags like getopt, and sandbox anyway** (the security review,
+  2026-12-13): a hand-made option parser let `--color` swallow the next
+  word, and a history file passed unchecked. The parser was fixed, every
+  file operand checked twice, and every read runs in bubblewrap (no
+  network, a read-only root, a home of settings folders only), so the next
+  slip still cannot read a secret.
+- **Allowlists are exact, never by prefix**: `ewe-setup status` redeploys.
+

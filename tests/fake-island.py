@@ -23,7 +23,7 @@ it receives (`<type> <id-or-key> <extra>`), and for every card:
   --say TEXT       type TEXT into the chat (chat.send), and wait for its
                    answer before the next --say (repeatable)
 
-A watched `term` (plugin 0.9: args.watch = {log, exit, pid}) runs the same
+A watched `term` (plugin 0.9: args.watch = {log, exit, pid, in}, args.dir) runs the same
 wrapper Service.qml gives kitty (`script -qfec` into the log, the exit code
 at the end), without kitty, in its own session, and answers
 `data: {watched: true}`. $FAKE_TERM_TYPE is what "the user types" into it:
@@ -134,11 +134,13 @@ def perform(m):
     send(res)
 
 
-# Service.qml's `term` wrapper, word for word ($1 command, $2 log, $3 exit
-# file, $4 pid file)
+# Service.qml's `term` wrapper, word for word ($1 command, $2 output log,
+# $3 exit file, $4 pid file, $5 input log: what was typed, so its echo is
+# taken out)
 TERM_WRAPPER = (
     'printf "\\033[2m$ %s\\033[0m\\n" "$1"; echo $$ > "$4"; '
-    'if command -v script >/dev/null 2>&1; then SHELL=/bin/bash script -qfec "$1" "$2"; else bash -c "$1"; fi; '
+    'export SUDO_PROMPT="[sudo] password for %p: "; '
+    'if command -v script >/dev/null 2>&1; then SHELL=/bin/bash script -qfec "$1" -O "$2" -I "$5"; else bash -c "$1"; fi; '
     's=$?; printf "%s\\n" "$s" > "$3.part" && mv -f "$3.part" "$3"; '
     'printf "\\n\\033[2m[exit %s: Shaun saw how it ended; close this window when you are done]\\033[0m\\n" "$s"'
 )
@@ -149,9 +151,9 @@ def term(args, res):
     if not w:
         return
     p = subprocess.Popen(["bash", "-c", TERM_WRAPPER, "ewe-companion", args.get("command", ""),
-                          w["log"], w["exit"], w["pid"]],
+                          w["log"], w["exit"], w["pid"], w["in"]],
                          stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         start_new_session=True)
+                         start_new_session=True, cwd=args.get("dir") or None)
     typed = os.environ.get("FAKE_TERM_TYPE")
 
     def type_into():

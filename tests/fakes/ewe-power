@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """A stand-in for ewe's ewe-power, for the companion's tests: the real one
 sets the processor's power limits. `status` prints $EWE_FAKE_DIR/power.json
-(made on first use: supported, off, PL1 37 W, a laptop); `set auto|off`
-turns it on or off there. Every call goes to power.log."""
+(made on first use: an updated laptop, mode off, the firmware's 37 W, a
+17 W base); `set auto|off` turns it on or off there. Every call goes to power.log."""
 import json
 import os
 import sys
@@ -16,12 +16,16 @@ path = os.path.join(D, "power.json")
 try:
     st = json.load(open(path))
 except (OSError, ValueError):
-    st = {"ok": True, "supported": True, "reason": "", "on": False, "mode": "off", "mechanism": "rapl",
-          "profile": "balanced", "base_w": 28, "pl1_w": 37, "pl2_w": 40, "firmware_pl1_w": 37,
-          "firmware_pl2_w": 40, "laptop": True}
+    # an updated machine (limits start off for it), as ewe-power reports it
+    st = {"ok": True, "supported": True, "reason": "Off: turn it on in Settings.", "on": False,
+          "mode": "off", "mechanism": "firmware", "profile": "balanced", "base_w": 17, "pl1_w": 37,
+          "pl2_w": 40, "firmware_pl1_w": 37, "firmware_pl2_w": 40, "laptop": True, "zones": [],
+          "errors": []}
 if argv[:1] == ["set"] and len(argv) == 2 and argv[1] in ("auto", "off"):
     st["on"] = argv[1] == "auto"
     st["mode"] = argv[1]
+    st["mechanism"] = "ewe" if st["on"] else "firmware"
+    st["pl1_w"] = st["base_w"] if st["on"] else st["firmware_pl1_w"]
     json.dump(st, open(path, "w"))
     print(json.dumps({"ok": True, "on": st["on"]}))
 elif argv[:1] in (["status"], []):

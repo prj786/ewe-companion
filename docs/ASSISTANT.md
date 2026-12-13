@@ -27,7 +27,7 @@ per machine.
 | Opus 5.5 | ✓ (your Claude Code's `opus`; a setting) |
 | memory, skills, connectors of your account | connectors ✓; claude.ai memory ✗ (no API); Shaun's own memory ✓ |
 | its own cloud browser | web search ✓; reading a page asks first; a browser it drives: not in this wave |
-| its own cloud computer | ✓ your computer, through Shaun's terminal (0.5): read-only looks run at once; anything else is a card with the exact command, or a terminal you type into; never a shell of its own |
+| its own cloud computer | ✓ your computer, through Shaun's terminal (0.5): read-only looks run at once in a sandbox; anything else is a card with the exact command, or a terminal you type into; never a shell of its own |
 | works with the laptop closed | ✗: it runs when the computer is on, and catches up |
 | payments (Link, Shop Pay) | ✗: never |
 | phone | notifications (no content in them) reach the phone through ewe Mobile |
@@ -100,56 +100,109 @@ Every rule here is in code and in a test.
 12. **Notifications carry no content.** "Your morning brief is ready (4)",
     never a sender or a subject: a phone or a lock screen may show them.
 13. **Its terminal, behind the same gate** (0.5; `core/inspect.rs`,
-    `daemon/assistant.rs` `run_tool`). "No shell" became: no shell of its
-    own, and every command through one tool whose decision is in the daemon,
-    never in the model:
+    `core/redact.rs`, `daemon/assistant.rs` `run_tool`, `daemon/jobs.rs`).
+    "No shell" became: no shell of its own, and every command through one
+    tool whose decision is in the daemon, never in the model. Hardened
+    after an independent security review (2026-12-13, twelve findings,
+    each a regression test):
     - **Refused everywhere, before the tool runs** (the gate already, and the
-      tool again): `shell::assess`'s Refused list (wiping a disk or home, a
-      partial upgrade, writing ewe.conf, printing a password manager's
-      values), Shaun's own switches (`ewe-companion` other than `status`, its
-      store and socket), another agent (`claude`, `codex`, `opencode` …), and
-      any command that names keys, keyrings, password stores or browser
-      data (`~/.ssh`, `~/.gnupg`, `keyrings`, `.kdbx`, `/etc/shadow`,
-      `/proc/*/environ` …): not even a card.
-    - **Runs at once: a read from the allowlist** (`inspect::auto_allowed`):
-      parsed into argv and run without a shell (no `$`, backticks, `;`,
-      `&`, redirections, globs); `pacman -Q…`/`-Ss`, `systemctl
-      status|show|list-…|is-…`, `journalctl -n ≤1000` (never `-f`),
-      `hyprctl … -j` reads, `ewe-* status`, `ewe-conf get`, `lsblk`, `df`,
-      `free`, `uname`, `ip -j addr|link|route`, `sensors`, `nmcli` reads
-      (never `--show-secrets`), `cat`/`head`/`tail`/`ls`/`grep`/`stat` only
-      under `/proc` (never a process's), `/sys`, `/etc` (never shadow,
-      sudoers, keys, VPN or Wi-Fi secrets) and a short list of your settings
-      folders (`~/.config/hypr`, `kitty` …; never `ewe.conf` whole); a pipe
-      only into a filter that reads stdin (`grep`, `head`, `wc`, `sort` …).
-      The paths are checked again after symlinks. Nothing on the list
-      reaches the network, and a second check (`network_capable`) refuses
-      the auto-run of anything that could.
-    - **Everything else is a card** with the exact command, its folder, the
-      assistant's reason (marked as its words) and the house guard's risk;
-      **Allow once** or **Deny**, never Always. A command that needs a
-      person (`sudo`, a prompt) gets **Open in terminal** only: kitty runs
-      it watched (`script`), you type the password there, and the model
-      gets the end and the last lines. A network-capable command is never
-      auto-run, and its card says it can reach the internet. An injected
-      "run this" in a mail still meets that card.
+      tool again; not even a card): `shell::assess`'s Refused list (wiping a
+      disk or home, a partial upgrade, writing ewe.conf, printing a password
+      manager's values); Shaun's own switches (`ewe-companion` other than
+      `status`, its store and socket); another agent (`claude`, `codex`,
+      `opencode` …); and any command that names keys, keyrings, password
+      stores, shell histories, cloud or agent credentials or browser data
+      (`~/.ssh`, `~/.gnupg`, `keyrings`, `.kdbx`, `*_history`, `~/.claude/`,
+      `~/.aws/`, `~/.docker/config`, `~/.kube/`, `rclone/`, `.netrc`,
+      `.pgpass`, `.git-credentials`, `.npmrc`, `/etc/shadow`, a path ending
+      in `/environ` …).
+    - **Runs at once only when it is a read, and only in a sandbox**:
+      - *Parsed, never a shell*: the command becomes argv stages (no `$`,
+        backticks, `;`, `&`, redirections, globs). Flags are parsed like
+        getopt to the letter: a long option takes a value only after `=`
+        (`grep --color . .bashrc` is a pattern and a file, never a value
+        hiding a file), a short one the rest of its word or the next word,
+        and `-e` is known from what was actually parsed, in a pipe too.
+      - *A program from the allowlist with its own argument rules*, each
+        read in its source to be a pure read that starts nothing and reaches
+        no other computer: `pacman -Q…`/`-Ss`; `systemctl` lists, `is-…`,
+        `status <one unit> -n ≤50` (never `-l`), `show <one unit> -p` with
+        state properties only (never `Environment=`; never `cat` or
+        `show-environment`); `journalctl -n ≤1000` with the short formats
+        only (never `-f`, `-o verbose|json|export`); `hyprctl … -j` reads;
+        ewe's tools as exact pairs only (`ewe-game status`, `ewe-power
+        status`, `ewe-bt status`, `ewe-conf get <key>`, `ewe-conf path`:
+        never by prefix, since `ewe-setup` ignores its arguments and
+        redeploys); `gamemoded -s` only; `hostname` with no flags (its
+        `-f/-d/-i` ask DNS); `lspci` without `-q`; `lsblk`, `df`, `free`,
+        `uname`, `ip -j addr|link|route`, `sensors`, `nmcli` reads (never
+        `--show-secrets`, never a Wi-Fi scan); `loginctl` lists and `show-*`
+        (never `session-status`, which lists command lines); `coredumpctl
+        list` only; and `cat`/`head`/`tail`/`ls`/`grep`/`stat` only on
+        absolute files under `/proc` (never a process's), `/sys`, `/etc`
+        (never shadow, sudoers, keys, VPN or Wi-Fi secrets) or a short list
+        of your settings folders (`~/.config/hypr`, `kitty` …; never
+        `ewe.conf` whole). A pipe leads only into a filter reading stdin.
+      - *Every file it opens is checked twice*: by its name, and again where
+        it really points after symlinks (`/proc`'s own links by the name).
+        A relative path is never a read.
+      - *In bubblewrap* (`jobs::run_read`): a read-only root; no network,
+        IPC or other process ids (only `systemctl --user` keeps the host's,
+        since the user manager checks who asks); a clean environment; a
+        home that is an empty tmpfs with only those settings folders and
+        ewe's own tool folders bound back read-only; `/tmp`, `/var/tmp`,
+        removable disks, other homes and Shaun's own runtime folder hidden;
+        its working folder empty; its own session; it dies with the daemon.
+        A parsing slip still cannot read a key or a history, write, or
+        reach the network (`the_sandbox_holds_even_when_the_parser_is_bypassed`
+        runs those argv lists past the parser). No working `bwrap`: reads
+        become cards.
+    - **Everything else is a card** with the exact command, the folder it
+      runs in (resolved first: a folder that is not there, or a relative
+      one, is an error back to the model and no card), the assistant's
+      reason (marked as its words) and the house guard's risk (`find
+      -delete/-exec` included); **Allow once** or **Deny**, never Always. A
+      command that needs a person (`sudo`, a prompt) gets **Open in
+      terminal** only: kitty runs it watched, you type the password there,
+      and the model gets the end and the last lines. A network-capable
+      command is never auto-run, and its card says so. An injected "run
+      this" in a mail still meets that card.
+    - **A watched terminal keeps no password**: sudo's prompt is fixed
+      (`SUDO_PROMPT`, whatever the language), `script` logs what you type to
+      a separate file, and every typed line is taken out of what is shown,
+      kept or told before anything reads it (so a password typed ahead of a
+      prompt, during a build's output, never shows); that file and the raw
+      log are deleted when the command ends.
     - **In a brief, a check-in or a setup check, nothing but reads run**:
-      any other command becomes a suggestion row with Run, for you to run
-      or not (`assistant_items.command`, or a setup idea).
-    - **Output to the model** is its last 8 KB, cleaned (`core/redact.rs`:
-      known token shapes, `secret: value` lines, card numbers, long
-      random-looking words), and marked as data.
+      any other command becomes a suggestion row with Run, for you to run or
+      not, counted in the run's five suggestions; a command with a token or
+      a password in it is refused, never suggested.
+    - **Output to the model** is its last 8 KB, cleaned (`core/redact.rs`: a
+      secret's assignment anywhere in a line, `{"accessToken": …}` and
+      `export PGPASSWORD=…` included, the value after `--token` or
+      `--password`, mysql's or sshpass's `-p`, token shapes inside JSON and
+      `KEY=value`, card numbers), and marked as data. Commands shown to a
+      model are cleaned the same way.
     - **Budgets**: 20 commands a run; 30 s for a read, 10 minutes for an
       allowed command, 30 minutes for a watched terminal; the tool answers
       "still running as job …" after two minutes, and `mcp__shaun__job`
-      shows a job of its own run only.
-    - **Off and Pause stop its commands** (their process groups, a
-      terminal's wrapper too), and so does the run's end.
+      shows a job of its own run only. Time spent waiting on your command
+      counts as waiting, like a card, not against the run's own clock.
+    - **A run's end hands its commands to you**: a command you allowed keeps
+      running, still watched, listed under Commands with Stop, and its end
+      is told like your own (a `sudo pacman -Syu` never stops mid-way
+      because the model ended its turn). Only **Off**, **Pause** or your
+      **Stop** end it.
     - **The log** keeps the tool, its kind (inspect · command · terminal) and
       the decision (allowed · refused · suggested · asked-allowed ·
       asked-terminal · asked-denied · asked-timeout · over-budget), never
       the command or its output. A command's output lives in the runtime
       dir (tmpfs, 0700), cleaned, for three hours.
+14. **A setup check looks at this computer only**: the gate refuses every
+    connector tool in a setup run and the run is started with every
+    connector taken away (`--disallowedTools`, the ones you switched on
+    too); like every scheduled run, it does not start when your plan's
+    week is at 90 % or the Assistant is paused.
 
 ## The parts
 
@@ -192,9 +245,12 @@ it then starts a run of kind `setup` (read-only, 5 minutes): `facts` holds a
 Setup part (the machine's non-secret facts and Shaun's ideas by id), it may
 look closer with read-only commands, and `suggest` with `advice: <id>` says
 one of Shaun's ideas better (its title and words only: the action stays
-Shaun's), or with `command` / `page` adds its own (a command is checked like
-any proposal and only ever runs from your Run click). A setup check cannot
-read or send mail.
+Shaun's, and the idea is marked `reworded`), or with `command` / `page` adds
+its own (a command is checked like any proposal, refused when it holds a
+secret, and only ever runs from your Run click). A setup check has no
+connector at all (rule 14): it cannot read or send mail or messages. It
+does not start while the Assistant is paused or your plan's week is at
+90 %.
 
 ### `state.assistant`
 

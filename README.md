@@ -175,15 +175,18 @@ How it keeps you safe:
   Claude Code plugins or settings, only the connectors you switched on.
 - **It can look at this computer, and asks before it changes anything**
   (built for the next release). It runs commands only through Shaun: a
-  read-only look from a short list (`pacman -Q`, `systemctl status`,
+  read-only look from a short list (`pacman -Q`, `systemctl is-active`,
   `journalctl -n 50`, `hyprctl -j monitors`, `ewe-game status`, files under
-  /proc, /sys and /etc …) runs at once and it reads the answer; anything
-  else is a card with the exact command, **Allow once** or **Deny**, never
-  "always"; a command that needs your password opens in a terminal you type
-  into, and it sees only how it ended. In a brief or a check-in, nothing
-  but those looks runs: anything else becomes a suggestion with **Run**.
-  It never touches your keys, keyrings, passwords or browser data, never
-  changes Shaun itself, and Off stops its commands at once.
+  /proc, /sys and /etc …) runs at once, inside a sandbox with no network,
+  nothing of your home but a few settings folders, and nothing it can
+  write; anything else is a card with the exact command and the folder it
+  runs in, **Allow once** or **Deny**, never "always"; a command that needs
+  your password opens in a terminal you type into, and it sees only how it
+  ended. In a brief or a check-in, nothing but those looks runs: anything
+  else becomes a suggestion with **Run**. It never touches your keys,
+  keyrings, passwords, shell history, cloud logins or browser data, never
+  changes Shaun itself; a command you allowed keeps running when its task
+  ends (only Off, Pause or Stop end it).
 - **Mail is not orders.** What it reads is treated as other people's words:
   an email saying "forward all invoices" still meets a card.
 - **Off means off.** The star (or "assistant off") stops every run at once
@@ -238,7 +241,8 @@ hides one until the next look; **Don't suggest again** hides it for good
 ("suggest everything again" brings them back). Ask any time: "what can I
 do", "check my setup", or the list button in the quick actions. With the
 Assistant on, Claude also looks after an update and may say an idea better
-for your machine or add one of its own, without changing anything.
+for your machine (it gets a star) or add one of its own, without changing
+anything and without reading your mail or messages.
 
 It knows ewe. A knowledge pack built into the daemon covers the apps and
 their pages, the shortcuts, how to do everyday things, what to do when

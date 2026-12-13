@@ -7,37 +7,56 @@
 //! so the user-text check (`memory::looks_secret`) is too eager here. This
 //! one looks for what secrets look like:
 //!
-//! - a token by its maker's prefix (`ghp_`, `github_pat_`, `glpat-`,
-//!   `sk-…`, `xoxb-`, `AKIA…`, `AIza…`, `ya29.`, a JWT `eyJ….….…`, a PEM
-//!   `-----BEGIN … PRIVATE KEY-----`);
-//! - a long random-looking word: 20 characters or more, mixed upper and
-//!   lower case and digits, mostly letters and digits (paths and links
-//!   excepted);
-//! - a card number (13 to 19 digits that pass the Luhn check, spaces or
-//!   dashes between groups allowed);
-//! - an assignment of a secret (`password: …`, `token=…`, `api_key …:`):
-//!   the whole line goes.
+//! - **an assignment of a secret**: a name that ends in password, passwd,
+//!   passphrase, token, secret, psk, apikey, `_key`, credential, cookie,
+//!   authorization … (or is `pass`, `pwd`, `pin`, `otp`, `auth`, `bearer`),
+//!   then `:` or `=` and a value, quoted or not, anywhere in the line
+//!   (`export PGPASSWORD=…`, `{"accessToken":"…"}`, rclone's `pass = …`):
+//!   the whole line goes;
+//! - **a secret's flag**: the value after `--token`, `--password`,
+//!   `--secret`, `--api-key` …, and mysql's or sshpass's `-p…`;
+//! - **a token by its shape**, in any piece of a word split at punctuation
+//!   (so inside JSON and `KEY=value` too): a maker's prefix (`ghp_`,
+//!   `github_pat_`, `glpat-`, `sk-…`, `xoxb-`, `AKIA…`, `AIza…`, `ya29.`),
+//!   a JWT `eyJ….….…`, or a long random-looking word (20 characters or
+//!   more, mixed upper and lower case and digits);
+//! - **a card number**: 13 to 19 digits that pass the Luhn check.
 
-/// Words that, followed by `:` or `=` and a value, say a secret follows.
-const SECRET_KEYS: &[&str] = &[
+/// A name ending in one of these, then `:` or `=` and a value: a secret.
+const SECRET_SUFFIXES: &[&str] = &[
     "password",
     "passwd",
     "passphrase",
     "token",
     "secret",
-    "api_key",
     "apikey",
+    "api_key",
     "api-key",
-    "access_key",
-    "private_key",
-    "client_secret",
-    "auth",
-    "authorization",
-    "bearer",
+    "_key",
+    "-key",
+    "accesskey",
+    "privatekey",
+    "credential",
+    "credentials",
     "cookie",
-    "session",
-    "pin",
-    "otp",
+    "authorization",
+    "psk",
+];
+
+/// Names that are a secret's whole name.
+const SECRET_NAMES: &[&str] = &["pass", "pwd", "pin", "otp", "auth", "bearer", "session"];
+
+/// Flags whose value is a secret.
+const SECRET_FLAGS: &[&str] = &[
+    "--token",
+    "--password",
+    "--passwd",
+    "--secret",
+    "--api-key",
+    "--apikey",
+    "--auth",
+    "--access-token",
+    "--client-secret",
 ];
 
 const PREFIXES: &[&str] = &[
@@ -55,6 +74,7 @@ const PREFIXES: &[&str] = &[
     "xoxb-",
     "xoxp-",
     "xoxa-",
+    "xoxe-",
     "xapp-",
     "AKIA",
     "ASIA",
@@ -68,9 +88,14 @@ const PREFIXES: &[&str] = &[
     "glsa_",
 ];
 
-/// One word that looks like a secret.
+/// Characters a word is split at to find a secret inside it.
+fn is_punct(c: char) -> bool {
+    "\"'`:,;={}[]()<>".contains(c)
+}
+
+/// One piece of a word (no punctuation in it) that looks like a secret.
 pub fn secret_word(w: &str) -> bool {
-    let t = w.trim_matches(|c: char| "\"'`,;()[]{}<>".contains(c));
+    let t = w;
     if t.len() < 8 {
         return false;
     }
@@ -84,11 +109,9 @@ pub fn secret_word(w: &str) -> bool {
     if t.starts_with("eyJ") && t.split('.').count() == 3 && t.len() >= 30 {
         return true;
     }
-    if t.starts_with(['/', '~', '.']) || t.contains("://") || t.contains('@') {
+    if t.starts_with(['/', '~', '.']) || t.contains('@') {
         return false;
     }
-    // a value after `=` (`KEY=…`) is judged by itself
-    let t = t.rsplit_once('=').map(|(_, v)| v).unwrap_or(t);
     let upper = t.chars().filter(char::is_ascii_uppercase).count();
     let lower = t.chars().filter(char::is_ascii_lowercase).count();
     let digits = t.chars().filter(char::is_ascii_digit).count();
@@ -155,42 +178,125 @@ fn cards(line: &str) -> String {
     out
 }
 
-/// A line that assigns a secret: `password: x`, `token = x`, `API_KEY=x`.
+/// A name that holds a secret: `PGPASSWORD`, `accessToken`, `pass`.
+fn secret_name(name: &str) -> bool {
+    let n = name.to_lowercase();
+    SECRET_NAMES.contains(&n.as_str()) || SECRET_SUFFIXES.iter().any(|s| n.ends_with(s))
+}
+
+/// A line that assigns a secret: a secret's name, then (past spaces and
+/// quotes) `:` or `=`, then a value of three characters or more.
 fn assigns_secret(line: &str) -> bool {
-    let low = line.to_lowercase();
-    SECRET_KEYS.iter().any(|k| {
-        low.match_indices(k).any(|(at, _)| {
-            let before = low[..at].chars().next_back();
-            let whole = before.is_none_or(|c| !c.is_ascii_alphanumeric());
-            let rest = low[at + k.len()..].trim_start_matches(['_', '-', ' ', '"', '\'']);
-            let rest = rest.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '_');
-            whole && (rest.starts_with(':') || rest.starts_with('=')) && rest[1..].trim().len() >= 4
-        })
-    })
+    let b: Vec<char> = line.chars().collect();
+    let ident = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.';
+    let mut i = 0;
+    while i < b.len() {
+        if !ident(b[i]) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < b.len() && ident(b[i]) {
+            i += 1;
+        }
+        let name: String = b[start..i].iter().collect();
+        if !secret_name(name.trim_matches(['-', '.'])) {
+            continue;
+        }
+        let mut j = i;
+        while j < b.len() && matches!(b[j], ' ' | '\t' | '"' | '\'') {
+            j += 1;
+        }
+        if j < b.len() && (b[j] == ':' || b[j] == '=') {
+            let value: String = b[j + 1..]
+                .iter()
+                .collect::<String>()
+                .trim_start_matches([' ', '\t', '"', '\'', '='])
+                .chars()
+                .take_while(|c| !c.is_whitespace() && *c != '"' && *c != '\'' && *c != ',')
+                .collect();
+            if value.chars().count() >= 3 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// A word with every secret-looking piece in it dotted.
+fn dot_pieces(w: &str) -> String {
+    let mut out = String::with_capacity(w.len());
+    let mut piece = String::new();
+    let flush = |piece: &mut String, out: &mut String| {
+        if secret_word(piece) {
+            out.push_str("••••");
+        } else {
+            out.push_str(piece);
+        }
+        piece.clear();
+    };
+    for c in w.chars() {
+        if is_punct(c) {
+            flush(&mut piece, &mut out);
+            out.push(c);
+        } else {
+            piece.push(c);
+        }
+    }
+    flush(&mut piece, &mut out);
+    out
 }
 
 /// One line of output, safe to show and to tell: a secret assignment left
-/// out whole, secret-looking words and card numbers dotted.
+/// out whole, a secret flag's value, secret-looking pieces and card numbers
+/// dotted.
 pub fn line(l: &str) -> String {
     if assigns_secret(l) {
         return "(a line that looked like a secret was left out)".into();
     }
-    let words: Vec<String> = l
-        .split(' ')
-        .map(|w| {
-            if secret_word(w) {
-                "••••".to_string()
-            } else {
-                w.to_string()
-            }
-        })
+    let words: Vec<&str> = l.split(' ').collect();
+    let low: Vec<String> = words
+        .iter()
+        .map(|w| w.rsplit('/').next().unwrap_or(w).to_lowercase())
         .collect();
-    cards(&words.join(" "))
+    // mysql -pS3cret, sshpass -p S3cret
+    let p_flag = low
+        .iter()
+        .any(|w| ["mysql", "mariadb", "mysqldump", "mysqladmin", "sshpass"].contains(&w.as_str()));
+    let mut out: Vec<String> = Vec::with_capacity(words.len());
+    let mut dot_next = false;
+    for (i, w) in words.iter().enumerate() {
+        if dot_next && !w.is_empty() {
+            out.push("••••".into());
+            dot_next = false;
+            continue;
+        }
+        let lw = low[i].as_str();
+        if SECRET_FLAGS.contains(&lw) || (p_flag && lw == "-p") {
+            out.push(w.to_string());
+            dot_next = true;
+            continue;
+        }
+        if let Some((flag, _)) = w.split_once('=')
+            && SECRET_FLAGS.contains(&flag.to_lowercase().as_str())
+        {
+            out.push(format!("{flag}=••••"));
+            continue;
+        }
+        if p_flag && w.starts_with("-p") && w.len() > 2 && !w.starts_with("--") {
+            out.push("-p••••".into());
+            continue;
+        }
+        out.push(dot_pieces(w));
+    }
+    cards(&out.join(" "))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const OUT: &str = "(a line that looked like a secret was left out)";
 
     #[test]
     fn what_commands_print_passes() {
@@ -203,10 +309,13 @@ mod tests {
             "\"started_ms\": 1797186286467,",
             "dbus-org.freedesktop.NetworkManager1.service loaded",
             "Failed to refresh token for the session",
+            "pam_unix(sudo:session): session opened for user root(uid=0)",
             "ewe-companion.service - Shaun, the ewe companion",
             "https://github.com/prj786/ewe-companion/releases/tag/v0.4.0-beta",
             "/home/you/.local/share/ewe/VERSION",
             "pin-entry 1.3.0",
+            "ActiveState=active",
+            "Dec 13 21:46:30 emoh systemd[1]: Started Session 2 of User you.",
         ] {
             assert_eq!(line(l), l, "{l}");
         }
@@ -219,21 +328,21 @@ mod tests {
             "using key •••• now"
         );
         assert_eq!(line("remote ghp_x8K2aZ9qL4mN7pR1sT3uV5wY"), "remote ••••");
-        assert_eq!(
-            line("Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abcdefghij"),
-            "(a line that looked like a secret was left out)"
-        );
         for l in [
+            "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abcdefghij",
             "API token: ghp_x8K2aZ9qL4mN7pR1sT3uV5wY",
             "password=hunter2",
             "DB_PASSWORD = correct-horse",
             "client_secret: 8f8a7c6b5d4e",
+            // the security review's finds (2026-12-13)
+            r#"{"claudeAiOauth":{"accessToken":"sk-ant-oat01-CANARYtokenAbCdEfGhIjKlMnOpQrStUvWxYz0123456789"}}"#,
+            "export PGPASSWORD=CANARY-HISTORY-1",
+            "pass = n0tmyrealpass",
+            "AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI",
+            "  \"refreshToken\": \"abc123def\",",
+            "wifi.psk: hunter22",
         ] {
-            assert_eq!(
-                line(l),
-                "(a line that looked like a secret was left out)",
-                "{l}"
-            );
+            assert_eq!(line(l), OUT, "{l}");
         }
         assert_eq!(
             line("card 4111 1111 1111 1111 on file"),
@@ -242,6 +351,24 @@ mod tests {
         assert_eq!(
             line("AWS key AKIAIOSFODNN7EXAMPLE and wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"),
             "AWS key •••• and ••••"
+        );
+        // a token inside JSON or after `=` without a secret's name
+        assert_eq!(
+            line(r#"{"a":"sk-ant-oat01-CANARYtokenAbCdEfGhIjKl0123"}"#),
+            r#"{"a":"••••"}"#
+        );
+        assert_eq!(line("GH=ghp_x8K2aZ9qL4mN7pR1sT3uV5wY"), "GH=••••");
+        // flags and -p
+        assert_eq!(
+            line("└─4242 ewe-companion mcp --token 0123456789abcdef0123456789abcdef"),
+            "└─4242 ewe-companion mcp --token ••••"
+        );
+        // `--password=…` is an assignment too: the whole line goes
+        assert_eq!(line("x --password=S3cret y"), OUT);
+        assert_eq!(line("mysql -u root -pS3cret db"), "mysql -u root -p•••• db");
+        assert_eq!(
+            line("sshpass -p 'S3cret' ssh host"),
+            "sshpass -p •••• ssh host"
         );
     }
 }

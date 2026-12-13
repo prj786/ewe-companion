@@ -258,6 +258,7 @@ fn advice_of(v: &Value) -> Option<Advice> {
         why: v["why"].as_str().unwrap_or("").to_string(),
         action,
         source: v["source"].as_str().unwrap_or("rule").to_string(),
+        reworded: v["reworded"].as_bool().unwrap_or(false),
     })
 }
 
@@ -373,7 +374,8 @@ async fn announce(hub: &Arc<Hub>, n: usize) {
 /// The Assistant's read-only setup run, when the user turned it on.
 fn setup_run(hub: &Arc<Hub>, version: &str) {
     let s = crate::assistant::settings(hub);
-    if !s.on || s.paused {
+    // off, paused, or the plan's week at 90 %: like every scheduled run
+    if !s.on || s.paused || crate::assistant::plan_full(hub) {
         return;
     }
     match crate::assistant::start(hub, Kind::Setup, "Setup check".into(), version.into(), None) {
@@ -470,6 +472,8 @@ pub fn suggest(
         if !detail.is_empty() {
             a.why = companion_core::trim::cut(detail, 300);
         }
+        // the island marks it as the Assistant's words
+        a.reworded = true;
         save(hub, &list);
         refresh(hub);
         return Ok("Saved: the user sees your words with Shaun's Do it.".into());
@@ -477,6 +481,12 @@ pub fn suggest(
     let action = if !command.is_empty() {
         if let Some(why) = companion_core::assistant::refused_command(command) {
             return Err(why);
+        }
+        if crate::assistant::looks_like_it_holds_a_secret(command) {
+            return Err(
+                "That command looks like it holds a secret (a token, a password). Leave it out."
+                    .into(),
+            );
         }
         let a = companion_core::shell::assess(command);
         Act::Command {
@@ -517,6 +527,7 @@ pub fn suggest(
         why: companion_core::trim::cut(detail, 300),
         action,
         source: "assistant".into(),
+        reworded: false,
     });
     save(hub, &list);
     refresh(hub);
@@ -837,6 +848,10 @@ mod tests {
             .find(|a| a.id == "charge-limit")
             .unwrap();
         assert_eq!(a.why, "You charge overnight, every night.");
+        assert!(
+            a.reworded,
+            "said in the Assistant's words: the island stars it"
+        );
         assert_eq!(
             a.action,
             Act::Settings {
@@ -849,6 +864,19 @@ mod tests {
         assert!(suggest(&h, "x", "y", "", "ewe-companion assistant on", "").is_err());
         assert!(suggest(&h, "x", "y", "", "", "nope").is_err());
         assert!(suggest(&h, "x", "y", "no-such-idea", "", "").is_err());
+        // a command with a token or a password in it is refused
+        assert!(
+            suggest(
+                &h,
+                "x",
+                "y",
+                "",
+                "gh auth login --with-token ghp_x8K2aZ9qL4mN7pR1sT3uV5wY",
+                ""
+            )
+            .is_err()
+        );
+        assert!(suggest(&h, "x", "y", "", "export PGPASSWORD=hunter22 && psql", "").is_err());
         suggest(
             &h,
             "Use zram",

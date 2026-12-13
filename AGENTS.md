@@ -64,7 +64,7 @@ is `docs/PLAN.md` §20.
 | `../ewe/docs/RFC-007-companion.md` | why, the rules C1–C8, the owner's nine decisions |
 | `docs/PLAN.md` | how: processes, schemas, every phase's task list and gate, §25 lessons |
 | `docs/PROTOCOL.md` | the socket contract (public API between our repos) |
-| `docs/ASSISTANT.md` | Shaun's Assistant (Claude Duet's powers, built 2026-12-12): what it does, its 13 security rules (13: its terminal), its protocol |
+| `docs/ASSISTANT.md` | Shaun's Assistant (Claude Duet's powers, built 2026-12-12): what it does, its 14 security rules (13: its terminal and its sandbox, 14: setup checks), its protocol |
 | `README.md` | the user's view: what it does, honest limits |
 | `../project-map/10-Roadmap/Roadmap — ewe-companion.md` | the vault's status note |
 
@@ -141,9 +141,10 @@ RFC-007's rules, in code:
   is refused. A brief, a check-in or a setup check only reads and suggests.
   No shell of its own and no file tools: commands go only through Shaun's
   `mcp__shaun__run` (0.5, `assistant::run_tool`), where a read from
-  `core/inspect.rs`'s allowlist runs as argv with no shell, anything else
-  is a card with the exact command (never Always), and keys, Shaun's own
-  switches and other agents are refused outright. None of the user's
+  `core/inspect.rs`'s allowlist runs as argv with no shell inside
+  bubblewrap (`jobs::run_read`), anything else is a card with the exact
+  command and its resolved folder (never Always), and keys, histories,
+  credentials, Shaun's own switches and other agents are refused outright. None of the user's
   Claude Code setup. Its switches come from the
   user's words, the island or the CLI, never from the catalog a model calls
   (`a_model_can_never_reach_the_assistant`).
@@ -168,7 +169,8 @@ a tab) becomes a proposal too.
 
 ```sh
 cargo build                                   # debug: target/debug/ewe-companion{,d}
-cargo test                                    # core 165, daemon 91, cli 2 unit tests
+cargo test                                    # core 166, daemon 94, cli 2 unit tests (the sandbox
+                                              #   tests need a working bwrap: CI installs it)
 cargo clippy --all-targets -- -D warnings     # CI runs it with --locked
 cargo fmt --all --check
 tests/chat.sh                                 # 213 checks: the chat path vs a mock LLM, Safe,
@@ -182,13 +184,14 @@ tests/brain.sh                                # 28 checks: streaming, look-ups (
                                               #   lines, memory in the notes, Claude Code
                                               #   lean and warm (a fake claude)
 tests/relay-failsafe.sh                       # 26 checks: the hook relay's fail-safes
-tests/assistant.sh                            # 95 checks: the Assistant's gate before every tool
+tests/assistant.sh                            # 116 checks: the Assistant's gate before every tool
                                               #   call (a fake claude starts the real `mcp`),
                                               #   cards, Always for drafts only, the kill switch,
                                               #   forged tokens, no content in logs; its terminal
                                               #   (reads, suggestions, command cards, sudo, Off);
-                                              #   a setup check after an ewe update
-tests/advisor.sh                              # 68 checks: "What you can do" (the setup ideas: when,
+                                              #   the security review's probes; a setup check after
+                                              #   an ewe update (no connectors, none at 90 %)
+tests/advisor.sh                              # 72 checks: "What you can do" (the setup ideas: when,
                                               #   Do it with Undo, Not now, never, the version) and
                                               #   watched commands (jobs, Stop, a failure explained,
                                               #   a watched terminal that keeps no typed password)
@@ -241,8 +244,10 @@ crates/core/            companion-core: pure code, no I/O, every rule unit-teste
   src/media.rs          ffprobe's streams in words, the GStreamer decoders each codec needs
   src/wiki.rs           wiki-search's list and pages (sections, the part that fits), man pages
   src/shell.rs          assess(cmd): Fine, Risky(why) or Refused(why), plus "needs a terminal"
-  src/inspect.rs        the Assistant's read-only allowlist: split (argv stages, no shell), read_only,
-                        path_allowed, network_capable, auto_allowed, assistant_refuses (keys, Shaun, agents)
+  src/inspect.rs        the Assistant's read-only allowlist: split (argv stages, no shell), by_spec
+                        (getopt to the letter: a long option's value only after `=`), read_only → Read
+                        {stages, files}, path_allowed / real_path_allowed, network_capable, auto_allowed,
+                        assistant_refuses (keys, histories, credentials, Shaun, agents), CONFIG_OK
   src/redact.rs         secrets out of command output: token shapes, `secret: value` lines, Luhn cards
   src/advisor.rs        "What you can do": Facts, the rules (ideas), Act (conf · settings · command · call),
                         ADVICE_KEYS / ADVICE_CALLS, displays_of (hyprctl), the chat's words
@@ -300,8 +305,9 @@ crates/daemon/          ewe-companiond (tokio)
   src/glance.rs         disks and waiting updates for the home panel
   src/runner.rs         runs a proposal's Undo command (bash -c, 120 s, last 12 lines)
   src/jobs.rs           watched commands: a proposal's Run (its own process group, 8 s then a job, 30 min,
-                        Stop), a watched terminal (`script` log, exit file, pid), clean_lines, the
-                        Assistant's reads as piped argv (run_argv_stages), the sweeper (3 h)
+                        Stop), a watched terminal (`script -O log -I in`, exit file, pid; scrub_typed),
+                        clean_lines, hand_to_user (a run's end), the Assistant's reads in bubblewrap
+                        (sandbox, sandbox_argv, run_read), the sweeper (3 h)
   src/advisor.rs        the setup ideas: gather (ewe-game, ewe-power, hyprctl, /sys, fwupd, Safe, ewe-conf),
                         check (after start, install, update; on demand), do_it (ewe-conf with Undo, a page,
                         a proposal), the setup run, facts_for_model, the Assistant's suggest
@@ -624,6 +630,26 @@ edits need the release build (the pack is compiled in).
   listed it (`jobs::hand_over` pushes one now). Found only in the harness.
 - **The kill switch stops runs before it refuses their cards:** refused
   first, a run could finish ("done") before its stop arrived.
+- **A long option takes its value only after `=`** (the security review,
+  2026-12-13): `--color` took the next word as its value, so in `grep
+  --color . .zsh_history /etc/hostname` the history was never checked and a
+  read sent Claude Code's OAuth tokens to the model. `by_spec` now parses
+  like getopt and reports which words were values; every file operand is
+  checked, relative ones refused, again after symlinks; and the read runs
+  in bubblewrap whatever the parser said.
+- **Never allow a tool by prefix:** `ewe-* status` let `ewe-setup status`
+  redeploy (it ignores its arguments) and `ewe-cloud status` sign in. ewe's
+  tools are exact (tool, arguments) pairs, each read in its source.
+- **`systemctl --user` needs the host's process ids in bwrap** (the user
+  manager checks who asks: "No data available" under `--unshare-pid`); every
+  other read gets its own pid namespace.
+- **`script -I` logs what is typed, its header too:** the input log starts
+  with "Script started on …"; `typed_lines` skips it. Every typed line is
+  taken out of the output (`scrub_typed`), so a password typed ahead of a
+  prompt in any language never shows; the input log goes when the job ends.
+- **A run's end must not kill what the user allowed:** a `sudo pacman -Syu`
+  would stop mid-transaction when the model ended its turn. The run hands
+  its jobs to the user (`hand_to_user`); only Off, Pause or Stop end them.
 - **QML traps** (a Qt Column skips zero-width children, layer windows blink
   when they grow, focus grabs die when an exclusive layer takes the
   keyboard …) are in the plugin's AGENTS.md.
@@ -654,6 +680,7 @@ edits need the release build (the pack is compiled in).
 | `EWE_HOME` | daemon | the deployed ewe (ewe-setup's DEST): its `VERSION` is what the setup ideas compare (default `~/.local/share/ewe`) |
 | `EWE_COMPANION_ROOT` | daemon | a prefix for the /sys, /dev, /proc and /usr/lib/modules the setup ideas read (tests: a fake tree) |
 | `EWE_COMPANION_ADVISE_DELAY_MS` | daemon (debug only) | how long after start the first look at the setup waits (default 2 minutes) |
+| `EWE_COMPANION_RUN_WAIT_MS` | daemon (debug only) | how long the Assistant's run tool waits for a command before "still running" (default 2 minutes) |
 | `FAKE_FWUPD_UPDATES` | `tests/fakes/fwupdmgr` | how many devices have a firmware update |
 | `FAKE_TERM_TYPE`, `FAKE_TERM_TYPE_AHEAD` | `tests/fake-island.py` | what "the user types" into a watched terminal, at the prompt or ahead of it |
 

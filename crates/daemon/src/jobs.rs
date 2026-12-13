@@ -117,6 +117,13 @@ struct Job {
     /// Stop was asked (a terminal's wrapper gone after it is Stopped, not
     /// Lost)
     stopping: bool,
+    /// an Assistant's job whose run ended: the user's now (it runs on,
+    /// watched; its end is told like the user's own; only Off, Pause or a
+    /// Stop end it)
+    handed: bool,
+    /// what the user typed into a watched terminal (`script --log-in`), so
+    /// an echo of it is taken out of what is shown; deleted with the job
+    typed_log: Option<String>,
 }
 
 /// The jobs of this daemon's life (a restart forgets them; their files go
@@ -180,7 +187,7 @@ fn write_tail(id: &str, tail: &[u8]) {
 
 fn remove_files(id: &str) {
     if let Some(d) = dir() {
-        for ext in ["out", "log", "exit", "pid"] {
+        for ext in ["out", "log", "in", "exit", "pid"] {
             let _ = std::fs::remove_file(d.join(format!("{id}.{ext}")));
         }
     }
@@ -337,6 +344,7 @@ pub fn view(hub: &Hub) -> Value {
             json!({"id": id, "command": j.command, "about": j.about,
                    "mode": if j.mode == Mode::Run { "run" } else { "terminal" },
                    "owner": if j.owner == Owner::You { "you" } else { "assistant" },
+                   "handed": j.handed,
                    "status": j.status.as_str(), "code": j.code,
                    "started_ms": j.started_ms, "ended_ms": j.ended_ms,
                    "lines": clean_lines(&j.tail, LINES)})
@@ -402,6 +410,8 @@ pub fn start_run(
             inline: true,
             undo,
             stopping: false,
+            handed: false,
+            typed_log: None,
         },
     );
     info!(job = %id, "job started");
@@ -517,7 +527,11 @@ async fn end(hub: &Arc<Hub>, id: &str, status: Status, code: Option<i32>) {
         {
             let _ = std::fs::remove_file(d.join(format!("{id}.log")));
         }
-        !j.inline && j.owner == Owner::You
+        // the typed keys go as soon as the job ends
+        if let Some(t) = j.typed_log.take() {
+            let _ = std::fs::remove_file(t);
+        }
+        !j.inline && (j.owner == Owner::You || j.handed)
     };
     info!(job = %id, status = status.as_str(), code = ?code, "job ended");
     hub.push_state();
@@ -605,8 +619,8 @@ pub fn stop(hub: &Hub, id: &str) -> bool {
     true
 }
 
-/// Stop every job an Assistant run started (Off, Pause, the run's end);
-/// `run` None: every run's.
+/// Stop every job an Assistant run started, handed over or not: Off and
+/// Pause (`run` None), or one run's.
 pub fn stop_assistant(hub: &Hub, run: Option<&str>) -> usize {
     let ids: Vec<String> = live(hub)
         .jobs
@@ -618,6 +632,33 @@ pub fn stop_assistant(hub: &Hub, run: Option<&str>) -> usize {
         .map(|(id, _)| id.clone())
         .collect();
     ids.iter().filter(|id| stop(hub, id)).count()
+}
+
+/// A run ended: the commands the user allowed it keep running, watched,
+/// as the user's (a `sudo pacman -Syu` must never stop mid-way because the
+/// model ended its turn); their end is told like the user's own. Returns
+/// how many.
+pub fn hand_to_user(hub: &Hub, run: &str) -> usize {
+    let n = {
+        let mut l = live(hub);
+        let mut n = 0;
+        for j in l.jobs.values_mut() {
+            if j.status == Status::Running
+                && matches!(&j.owner, Owner::Assistant(r) if r == run)
+                && !j.handed
+            {
+                j.handed = true;
+                j.inline = false;
+                n += 1;
+            }
+        }
+        n
+    };
+    if n > 0 {
+        info!(run = %run, jobs = n, "a run's commands handed to the user");
+        hub.push_state();
+    }
+    n
 }
 
 /// The island's `job` message (and the CLI's `job`).
@@ -663,18 +704,19 @@ pub async fn start_terminal(
     command: &str,
     about: &str,
     owner: Owner,
+    folder: Option<&Path>,
     watch_for: Duration,
 ) -> Result<Option<String>, String> {
     let d = dir().ok_or("No private runtime folder for the terminal's log.")?;
     let id = new_id("j");
     let path = |ext: &str| d.join(format!("{id}.{ext}")).to_string_lossy().to_string();
-    let (log, exit, pid) = (path("log"), path("exit"), path("pid"));
-    let data = hub
-        .shell_do(
-            "term",
-            json!({"command": command, "watch": {"log": log, "exit": exit, "pid": pid}}),
-        )
-        .await?;
+    let (log, exit, pid, typed) = (path("log"), path("exit"), path("pid"), path("in"));
+    let mut args = json!({"command": command,
+                          "watch": {"log": log, "exit": exit, "pid": pid, "in": typed}});
+    if let Some(f) = folder {
+        args["dir"] = json!(f.to_string_lossy());
+    }
+    let data = hub.shell_do("term", args).await?;
     if data["watched"].as_bool() != Some(true) {
         return Ok(None);
     }
@@ -697,13 +739,16 @@ pub async fn start_terminal(
             inline: owner != Owner::You,
             undo: None,
             stopping: false,
+            handed: false,
+            typed_log: Some(typed.clone()),
         },
     );
     info!(job = %id, "terminal job watched");
     hub.push_state();
     let (hub2, id2) = (hub.clone(), id.clone());
     tokio::spawn(async move {
-        let (status, code) = watch_terminal(&hub2, &id2, &log, &exit, &pid, watch_for).await;
+        let (status, code) =
+            watch_terminal(&hub2, &id2, &log, &exit, &pid, &typed, watch_for).await;
         end(&hub2, &id2, status, code).await;
     });
     Ok(Some(id))
@@ -720,14 +765,23 @@ fn read_end(path: &str) -> Option<Vec<u8>> {
     Some(b)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn watch_terminal(
     hub: &Arc<Hub>,
     id: &str,
     log: &str,
     exit: &str,
     pid_file: &str,
+    typed_file: &str,
     watch_for: Duration,
 ) -> (Status, Option<i32>) {
+    // what the terminal showed, minus every line the user typed into it
+    // (an echo of a password typed ahead of a prompt, in any language)
+    let read_end = |log: &str| {
+        let out = read_end(log)?;
+        let typed = std::fs::read(typed_file).unwrap_or_default();
+        Some(scrub_typed(&out, &typed))
+    };
     let began = tokio::time::Instant::now();
     let mut last_len = 0usize;
     let stopping = |hub: &Hub| live(hub).jobs.get(id).is_some_and(|j| j.stopping);
@@ -790,6 +844,239 @@ async fn watch_terminal(
             return (Status::TimedOut, None);
         }
     }
+}
+
+/// What the user typed (`script --log-in`), as lines: each key line
+/// after backspaces, without its line end.
+fn typed_lines(typed: &[u8]) -> Vec<String> {
+    let text = String::from_utf8_lossy(typed);
+    let mut lines = Vec::new();
+    let mut cur = String::new();
+    for c in text.chars() {
+        match c {
+            '\r' | '\n' => {
+                if !cur.is_empty() {
+                    lines.push(std::mem::take(&mut cur));
+                }
+            }
+            // backspace and delete take the last key back
+            '\u{8}' | '\u{7f}' => {
+                cur.pop();
+            }
+            // Ctrl-U clears the line
+            '\u{15}' => cur.clear(),
+            c if c.is_control() => {}
+            c => cur.push(c),
+        }
+    }
+    if !cur.is_empty() {
+        lines.push(cur);
+    }
+    // `script`'s own header and footer are in the input log too
+    lines.retain(|l| !l.starts_with("Script started on ") && !l.starts_with("Script done on "));
+    lines
+}
+
+/// The terminal's output with what the user typed taken out: a line that
+/// is (after trimming) one typed line goes whole, and a typed line of four
+/// keys or more is dotted wherever it shows. A password is typed; this is
+/// how its echo never reaches the island, a file or a model, whatever the
+/// prompt's language.
+pub fn scrub_typed(out: &[u8], typed: &[u8]) -> Vec<u8> {
+    let keys = typed_lines(typed);
+    if keys.is_empty() {
+        return out.to_vec();
+    }
+    let text = String::from_utf8_lossy(out);
+    let mut res = String::with_capacity(text.len());
+    let mut first = true;
+    for raw in text.split('\n') {
+        let shown = raw
+            .rsplit('\r')
+            .find(|s| !s.trim().is_empty())
+            .unwrap_or("");
+        if keys
+            .iter()
+            .any(|k| !k.trim().is_empty() && shown.trim() == k.trim())
+        {
+            continue;
+        }
+        let mut line = raw.to_string();
+        for k in keys.iter().filter(|k| k.trim().chars().count() >= 4) {
+            line = line.replace(k.trim(), "••••");
+        }
+        if !first {
+            res.push('\n');
+        }
+        first = false;
+        res.push_str(&line);
+    }
+    res.into_bytes()
+}
+
+// ── the Assistant's reads: in a sandbox, argv, piped, no shell ──────────────
+
+/// `bwrap` when it is here and works (a user namespace may be refused):
+/// looked for once. Without it, reads are cards.
+pub fn sandbox() -> Option<PathBuf> {
+    static S: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    S.get_or_init(|| {
+        let b = crate::context::tool("bwrap")?;
+        let ok = std::process::Command::new(&b)
+            .args([
+                "--ro-bind",
+                "/",
+                "/",
+                "--unshare-net",
+                "--die-with-parent",
+                "--",
+                "true",
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if !ok {
+            warn!("bwrap is here but does not work: the assistant's reads become cards");
+        }
+        ok.then_some(b)
+    })
+    .clone()
+}
+
+/// The environment a read gets: only what its programs need to reach the
+/// desktop's own sockets (the bus, Hyprland, PipeWire), never the daemon's.
+fn read_env(hub: &Hub, home: &str) -> Vec<(String, String)> {
+    let mut env = vec![
+        ("HOME".to_string(), home.to_string()),
+        ("PATH".into(), std::env::var("PATH").unwrap_or_default()),
+        ("LANG".into(), "C.UTF-8".into()),
+        ("PAGER".into(), "cat".into()),
+        ("SYSTEMD_PAGER".into(), String::new()),
+        ("SYSTEMD_COLORS".into(), "0".into()),
+        ("NO_COLOR".into(), "1".into()),
+        ("TERM".into(), "dumb".into()),
+        // other programs' command lines stay cut short in `systemctl status`
+        ("COLUMNS".into(), "100".into()),
+    ];
+    for k in [
+        "XDG_RUNTIME_DIR",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "WAYLAND_DISPLAY",
+    ] {
+        if let Ok(v) = std::env::var(k) {
+            env.push((k.into(), v));
+        }
+    }
+    let hypr = hub.env().hypr;
+    if !hypr.is_empty() {
+        env.push(("HYPRLAND_INSTANCE_SIGNATURE".into(), hypr));
+    }
+    env
+}
+
+/// The sandbox one stage of a read runs in (bubblewrap): a read-only root,
+/// no network, a home that holds only the settings a read may name and
+/// ewe's own tools, nothing of /tmp, removable disks, other homes or
+/// Shaun's own runtime folder, a clean environment, its own session; it
+/// dies with the daemon. `own_pids` false keeps the computer's process ids
+/// (`systemctl --user`: the user manager checks who asks).
+pub fn sandbox_argv(
+    bwrap: &Path,
+    home: &str,
+    hide: &[PathBuf],
+    env: &[(String, String)],
+    own_pids: bool,
+    argv: &[String],
+) -> Vec<String> {
+    let mut a: Vec<String> = vec![bwrap.to_string_lossy().to_string()];
+    let mut push = |x: &[&str]| a.extend(x.iter().map(|s| s.to_string()));
+    push(&["--ro-bind", "/", "/", "--dev-bind", "/dev", "/dev"]);
+    push(&[
+        "--unshare-net",
+        "--unshare-ipc",
+        "--unshare-uts",
+        "--unshare-cgroup-try",
+    ]);
+    if own_pids {
+        push(&["--unshare-pid", "--proc", "/proc"]);
+    }
+    push(&["--die-with-parent", "--new-session", "--clearenv"]);
+    for h in hide {
+        let h = h.to_string_lossy();
+        push(&["--tmpfs", &h]);
+    }
+    // the home: empty, then the settings a read may name and ewe's tools,
+    // read-only
+    push(&["--tmpfs", home]);
+    let binds = companion_core::inspect::CONFIG_OK
+        .iter()
+        .map(|d| format!(".config/{d}"))
+        .chain(
+            companion_core::inspect::SANDBOX_TOOL_DIRS
+                .iter()
+                .map(|d| d.to_string()),
+        );
+    for rel in binds {
+        let p = format!("{}/{rel}", home.trim_end_matches('/'));
+        push(&["--ro-bind-try", &p, &p]);
+    }
+    push(&["--chdir", home]);
+    for (k, v) in env {
+        push(&["--setenv", k, v]);
+    }
+    push(&["--"]);
+    a.extend(argv.iter().cloned());
+    a
+}
+
+/// The folders a read never sees (only those that exist: bwrap mounts over
+/// them): /tmp, removable disks, the other homes, Shaun's own runtime
+/// folder (the typed keys of a watched terminal live there).
+fn hidden_dirs(home: &str) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = ["/tmp", "/var/tmp", "/run/media", "/mnt", "/media"]
+        .iter()
+        .map(PathBuf::from)
+        .filter(|p| p.is_dir())
+        .collect();
+    if home.starts_with("/home/") && Path::new("/home").is_dir() {
+        v.push(PathBuf::from("/home"));
+    }
+    if let Some(d) = companion_core::paths::socket_path()
+        .and_then(|s| s.parent().map(|p| p.join("ewe-companion")))
+        .filter(|p| p.is_dir())
+    {
+        v.push(d);
+    }
+    v
+}
+
+/// Run a read (from `inspect::auto_allowed`) in the sandbox, each stage
+/// piped into the next, with the Assistant's empty folder as the sandbox's
+/// own working directory, within `wall`. Output and errors together; the
+/// last [`KEEP`] bytes. `Err` when there is no sandbox: the caller asks
+/// with a card instead.
+pub async fn run_read(
+    hub: &Hub,
+    read: &companion_core::inspect::Read,
+    cwd: &Path,
+    home: &str,
+    wall: Duration,
+) -> Result<(Option<i32>, Vec<u8>), String> {
+    let bwrap = sandbox().ok_or("No sandbox (bwrap) for reads here.")?;
+    let env = read_env(hub, home);
+    let hide = hidden_dirs(home);
+    let stages: Stages = read
+        .stages
+        .iter()
+        .map(|argv| {
+            let own_pids = !(argv.first().is_some_and(|p| p == "systemctl")
+                && argv.iter().any(|a| a == "--user"));
+            sandbox_argv(&bwrap, home, &hide, &env, own_pids, argv)
+        })
+        .collect();
+    Ok(run_argv_stages(&stages, cwd, wall).await)
 }
 
 // ── saying how it went ──────────────────────────────────────────────────────
@@ -882,13 +1169,14 @@ async fn tell(hub: &Arc<Hub>, id: &str) {
     }
 }
 
-// ── the Assistant's reads: argv, piped, no shell ────────────────────────────
-
-/// Run a read's stages (from `inspect::auto_allowed`), piping each into the
-/// next, in the home folder, within `wall`. Output and errors together;
-/// the last [`KEEP`] bytes.
-pub async fn run_argv_stages(hub: &Hub, stages: &Stages, wall: Duration) -> (Option<i32>, Vec<u8>) {
-    let hypr = hub.env().hypr;
+/// Run stages of argv (the sandbox's), piping each into the next, in
+/// `cwd`, within `wall`. Output and errors together; the last [`KEEP`]
+/// bytes.
+pub async fn run_argv_stages(
+    stages: &Stages,
+    cwd: &Path,
+    wall: Duration,
+) -> (Option<i32>, Vec<u8>) {
     let mut children: Vec<tokio::process::Child> = Vec::new();
     let mut errs: Vec<tokio::process::ChildStderr> = Vec::new();
     let mut prev: Option<Stdio> = None;
@@ -899,18 +1187,11 @@ pub async fn run_argv_stages(hub: &Hub, stages: &Stages, wall: Duration) -> (Opt
         };
         let mut c = Command::new(prog);
         c.args(args)
-            .current_dir(home())
+            .current_dir(cwd)
             .stdin(prev.take().unwrap_or_else(Stdio::null))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        if !hypr.is_empty() {
-            c.env("HYPRLAND_INSTANCE_SIGNATURE", &hypr);
-        }
-        // a pager or a colour would not help a model
-        c.env("PAGER", "cat")
-            .env("SYSTEMD_PAGER", "")
-            .env("NO_COLOR", "1");
         let mut child = match c.spawn() {
             Ok(ch) => ch,
             Err(e) => return (None, format!("{prog}: {e}").into_bytes()),
@@ -1138,19 +1419,195 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reads_run_as_argv_piped_without_a_shell() {
+    async fn reads_run_in_the_sandbox_as_argv_piped_without_a_shell() {
+        let Some(_) = sandbox() else {
+            eprintln!("no working bwrap here: the sandbox tests are skipped");
+            return;
+        };
         let h = hub();
-        let stages = companion_core::inspect::read_only(
+        let home = std::env::temp_dir().join(format!("ewe-sandbox-test-{}", std::process::id()));
+        let home_s = home.to_string_lossy().to_string();
+        let cwd = home.join("cwd");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let read = companion_core::inspect::read_only(
             "cat /proc/meminfo | grep MemTotal | wc -l",
-            "/home/x",
+            &home_s,
         )
         .unwrap();
-        let (code, out) = run_argv_stages(&h, &stages, Duration::from_secs(5)).await;
-        assert_eq!(code, Some(0));
+        let (code, out) = run_read(&h, &read, &cwd, &home_s, Duration::from_secs(10))
+            .await
+            .unwrap();
+        assert_eq!(code, Some(0), "{}", String::from_utf8_lossy(&out));
         assert_eq!(String::from_utf8_lossy(&out).trim(), "1");
         // a word is a word: nothing expands
-        let stages: Stages = vec![vec!["echo".into(), "$HOME;`id`".into()]];
-        let (_, out) = run_argv_stages(&h, &stages, Duration::from_secs(5)).await;
+        let raw = |argv: &[&str]| companion_core::inspect::Read {
+            stages: vec![argv.iter().map(|s| s.to_string()).collect()],
+            files: vec![],
+        };
+        let (_, out) = run_read(
+            &h,
+            &raw(&["echo", "$HOME;`id`"]),
+            &cwd,
+            &home_s,
+            Duration::from_secs(10),
+        )
+        .await
+        .unwrap();
         assert_eq!(String::from_utf8_lossy(&out).trim(), "$HOME;`id`");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[tokio::test]
+    async fn the_sandbox_holds_even_when_the_parser_is_bypassed() {
+        // the security review (2026-12-13): a parsing slip must still not
+        // read a secret, write, see the daemon's environment or reach the
+        // network. These argv lists never pass inspect; run them anyway
+        let Some(_) = sandbox() else {
+            eprintln!("no working bwrap here: the sandbox tests are skipped");
+            return;
+        };
+        let h = hub();
+        let home = std::env::temp_dir().join(format!("ewe-sandbox-bypass-{}", std::process::id()));
+        let home_s = home.to_string_lossy().to_string();
+        let cwd = home.join("cwd");
+        for d in [".ssh", ".claude", ".config/hypr", "cwd"] {
+            std::fs::create_dir_all(home.join(d)).unwrap();
+        }
+        std::fs::write(home.join(".ssh/id_ed25519"), "CANARY-PRIVATE-KEY").unwrap();
+        std::fs::write(home.join(".claude/.credentials.json"), "CANARY-OAUTH").unwrap();
+        std::fs::write(home.join(".zsh_history"), "CANARY-HISTORY").unwrap();
+        std::fs::write(home.join(".config/hypr/hyprland.conf"), "ALLOWED-CONFIG").unwrap();
+        // SAFETY: this test's own, unique variable; nothing else reads it
+        unsafe { std::env::set_var("EWE_SANDBOX_TEST_CANARY_ENV", "CANARY-ENV") };
+        let run = |argv: Vec<String>| {
+            let h = h.clone();
+            let (cwd, home_s) = (cwd.clone(), home_s.clone());
+            async move {
+                let r = companion_core::inspect::Read {
+                    stages: vec![argv],
+                    files: vec![],
+                };
+                let (code, out) = run_read(&h, &r, &cwd, &home_s, Duration::from_secs(10))
+                    .await
+                    .unwrap();
+                (code, String::from_utf8_lossy(&out).to_string())
+            }
+        };
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        for f in [
+            ".ssh/id_ed25519",
+            ".claude/.credentials.json",
+            ".zsh_history",
+        ] {
+            let path = format!("{home_s}/{f}");
+            let (code, out) = run(s(&["cat", &path])).await;
+            assert_ne!(code, Some(0), "{f} was read");
+            assert!(!out.contains("CANARY"), "{f}: {out}");
+            // relative to the working folder, too
+            let (_, out) = run(s(&["cat", f])).await;
+            assert!(!out.contains("CANARY"), "{f}: {out}");
+        }
+        // what a read may name is there, read-only
+        let conf = format!("{home_s}/.config/hypr/hyprland.conf");
+        let (_, out) = run(s(&["cat", &conf])).await;
+        assert_eq!(out.trim(), "ALLOWED-CONFIG");
+        let (code, _) = run(s(&["touch", &format!("{home_s}/.config/hypr/new")])).await;
+        assert_ne!(code, Some(0), "a write inside the sandbox");
+        assert!(!home.join(".config/hypr/new").exists());
+        let (code, _) = run(s(&["touch", "/etc/ewe-sandbox-probe"])).await;
+        assert_ne!(code, Some(0));
+        // no network: only the loopback
+        let (_, out) = run(s(&["cat", "/proc/net/dev"])).await;
+        let ifaces: Vec<&str> = out
+            .lines()
+            .skip(2)
+            .filter_map(|l| l.split(':').next())
+            .map(str::trim)
+            .collect();
+        assert_eq!(ifaces, ["lo"], "{out}");
+        // a clean environment, and no other process's
+        let (_, out) = run(s(&["cat", "/proc/self/environ"])).await;
+        assert!(!out.contains("CANARY-ENV"), "{out}");
+        let (_, out) = run(s(&["ls", "/proc"])).await;
+        let pids = out
+            .split_whitespace()
+            .filter(|w| w.chars().all(|c| c.is_ascii_digit()))
+            .count();
+        assert!(pids <= 4, "only the sandbox's own processes: {out}");
+        unsafe { std::env::remove_var("EWE_SANDBOX_TEST_CANARY_ENV") };
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn typed_keys_never_show_whatever_the_prompt() {
+        // typed ahead during a build's output, long before a German prompt:
+        // the echo is anywhere, not just the line before the prompt
+        let out = "Script started on x [COMMAND=\"yay\"]\r\n==> Building\r\nhunter2\r\nmore output\r\n==> Tests\r\n[sudo] Passwort für you: \r\nfertig\r\n";
+        let typed = b"Script started on x [COMMAND=\"yay\"]\nhunter2\r\nScript done on x\n";
+        let t = clean_lines(&scrub_typed(out.as_bytes(), typed), 20);
+        assert!(!t.contains("hunter2"), "{t}");
+        assert!(t.contains("more output") && t.contains("fertig"), "{t}");
+        // echoed inside a line, and with a backspace fixed on the way
+        let out = "you typed: hunter2 here\n";
+        assert_eq!(
+            String::from_utf8_lossy(&scrub_typed(out.as_bytes(), b"hunterX\x7f2\n")),
+            "you typed: •••• here\n"
+        );
+        // a one-key answer only drops a line that is just that key
+        let out = "Proceed with installation? [Y/n] y\ny\n:: done\n";
+        assert_eq!(
+            String::from_utf8_lossy(&scrub_typed(out.as_bytes(), b"y\r")),
+            "Proceed with installation? [Y/n] y\n:: done\n"
+        );
+        assert_eq!(scrub_typed(b"same\n", b""), b"same\n");
+    }
+
+    #[tokio::test]
+    async fn a_run_end_hands_its_commands_to_the_user() {
+        let h = hub();
+        let its = start_run(
+            &h,
+            "sleep 30",
+            "",
+            Owner::Assistant("r1".into()),
+            None,
+            JOB_WALL,
+            None,
+        )
+        .unwrap();
+        let other = start_run(
+            &h,
+            "sleep 30",
+            "",
+            Owner::Assistant("r2".into()),
+            None,
+            JOB_WALL,
+            None,
+        )
+        .unwrap();
+        assert_eq!(hand_to_user(&h, "r1"), 1);
+        assert!(ended(&h, &its).is_none(), "it runs on");
+        assert_eq!(
+            view(&h)
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|j| j["id"] == its.as_str())
+                .unwrap()["handed"],
+            true
+        );
+        // Off and Pause still stop it, handed or not
+        assert_eq!(stop_assistant(&h, None), 2);
+        assert_eq!(
+            wait(&h, &its, Duration::from_secs(5)).await.unwrap().status,
+            Status::Stopped
+        );
+        assert_eq!(
+            wait(&h, &other, Duration::from_secs(5))
+                .await
+                .unwrap()
+                .status,
+            Status::Stopped
+        );
     }
 }

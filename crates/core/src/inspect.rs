@@ -11,35 +11,47 @@
 //!   itself, piping one into the next. No `$`, backticks, `;`, `&`,
 //!   redirections, globs, `\`, `!`, `#` or subshells: any of them and it is
 //!   not a read. Quotes keep words together; they never expand anything.
-//! - **a program from the allowlist, with its own argument rules**:
-//!   `pacman -Q…`/`-Ss`, `systemctl status|show|list-…|is-…`, `journalctl`
-//!   with `-n` (at most 1000 lines, never `-f`), `hyprctl … -j` reads,
-//!   `ewe-* status`, `ewe-conf get`, `lsblk`, `df`, `free`, `uname`,
-//!   `ip -j addr|link|route`, `sensors`, `nmcli` reads (never
-//!   `--show-secrets`), …; `cat`/`head`/`tail`/`ls`/`grep`/`stat` only on
-//!   paths under `/proc` (the machine's files, never a process's), `/sys`,
-//!   `/etc` (never shadow, sudoers, keys, VPN or Wi-Fi secrets) and a short
-//!   list of the user's non-secret config (`~/.config/hypr`, `kitty` …;
-//!   never `ewe.conf` whole, C3).
+//! - **flags parsed like getopt, to the letter.** A long option takes its
+//!   value only as `--name=value`, never the next word (so `grep --color .
+//!   .zsh_history` cannot hide a file behind a "value"); a short one takes
+//!   the rest of its cluster or the next word, and the parse says which
+//!   words were values.
+//! - **every file operand is checked** ([`Read::files`]): absolute, under
+//!   `/proc` (the machine's files, never a process's), `/sys`, `/etc`
+//!   (never shadow, sudoers, keys, VPN or Wi-Fi secrets) or a short list of
+//!   the user's settings folders; a relative one is refused. The daemon
+//!   checks them again after symlinks, runs the read in an empty private
+//!   folder, and inside a bubblewrap sandbox with no network, a read-only
+//!   root and a home that holds only those folders (`daemon/jobs.rs`).
+//! - **a program from the allowlist, with its own argument rules**, each one
+//!   read in its source to be a pure read that starts nothing and reaches no
+//!   other computer; ewe's own tools as exact (tool, arguments) pairs.
 //! - **a pipe only into a filter that reads stdin**: `grep` (a pattern, no
-//!   file), `head`, `tail`, `wc`, `sort`, `uniq`, `cut`, `tr`, `column`;
-//!   never into a writer or a shell.
-//! - **nothing that reaches the network**: no program on the allowlist
-//!   does, and [`network_capable`] names the ones that can, so the card
-//!   says so. They are never read-only.
+//!   file), `head`, `tail`, `wc`, `sort`, `uniq`, `cut`, `tr`, `column`.
+//! - **nothing that reaches the network**: [`network_capable`] names what
+//!   can, and [`auto_allowed`] refuses it whatever the list says.
 //!
 //! Everything else is not refused here: it is a card with the exact
-//! command (or, in a run that only reads, a suggestion row with Run). The
-//! daemon checks the paths again after resolving symlinks
-//! ([`path_allowed`] on the real path).
+//! command (or, in a run that only reads, a suggestion row with Run).
 
 /// The words of each pipeline stage, ready to run as argv.
 pub type Stages = Vec<Vec<String>>;
+
+/// A read that may run without asking.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Read {
+    pub stages: Stages,
+    /// the words the programs open as files (absolute, `~` expanded): the
+    /// daemon checks each one again where it really points
+    pub files: Vec<String>,
+}
 
 /// The most stages a read may pipe through.
 pub const MAX_STAGES: usize = 3;
 /// The most lines `journalctl -n` may ask for.
 pub const MAX_JOURNAL: u64 = 1000;
+/// The most lines `systemctl status -n` may show.
+pub const MAX_STATUS_LINES: u64 = 50;
 
 /// Split a command into stages of words, the way a shell would for the
 /// plain cases, refusing every case where a shell would do more.
@@ -174,8 +186,9 @@ const PROC_OK: &[&str] = &[
     "bus",
 ];
 
-/// The user's config that holds no secret, under `~/.config`.
-const CONFIG_OK: &[&str] = &[
+/// The user's settings that hold no secret, under `~/.config`: what a read
+/// may name, and all the sandbox's home holds besides ewe's own.
+pub const CONFIG_OK: &[&str] = &[
     "hypr",
     "kitty",
     "quickshell",
@@ -194,6 +207,12 @@ const CONFIG_OK: &[&str] = &[
     "mpv",
 ];
 
+/// What else the sandbox's home holds, read-only, for ewe's own tools to
+/// work (`ewe-conf get` reads ewe.conf, the tools live in ~/.local/bin on a
+/// git-clone ewe). A read may not name these (ewe.conf as a whole never goes
+/// to a model, C3); the tools may open them.
+pub const SANDBOX_TOOL_DIRS: &[&str] = &[".config/ewe", ".local/bin", ".local/share/ewe"];
+
 /// Path parts that are never read, wherever they are.
 const NEVER: &[&str] = &[
     ".ssh",
@@ -205,13 +224,34 @@ const NEVER: &[&str] = &[
     "ewe-safe",
     "safe",
     ".mozilla",
+    ".librewolf",
     "chromium",
     "google-chrome",
     "BraveSoftware",
+    "vivaldi",
     "ewe-browser",
     "ewe-web",
     ".pki",
     "pki",
+    ".claude",
+    ".claude.json",
+    ".aws",
+    ".docker",
+    ".kube",
+    "rclone",
+    "gh",
+    "hub",
+    ".netrc",
+    ".pgpass",
+    ".git-credentials",
+    ".npmrc",
+    ".pypirc",
+    ".bash_history",
+    ".zsh_history",
+    ".histfile",
+    ".python_history",
+    ".node_repl_history",
+    "fish",
     "shadow",
     "gshadow",
     "shadow-",
@@ -244,11 +284,12 @@ fn secret_name(part: &str) -> bool {
         || p.ends_with(".pem")
         || p.ends_with(".p12")
         || p.ends_with(".kdbx")
+        || p.ends_with("_history")
+        || p.starts_with("credentials")
         || p.contains("secret")
         || p.contains("passw")
         || p.contains("token")
         || p.contains("credential")
-        || p == ".netrc"
 }
 
 /// The parts of an absolute path, or `None` for a relative one or one
@@ -265,7 +306,8 @@ fn parts(path: &str) -> Option<Vec<&str>> {
 }
 
 /// May a read look at this absolute path? (`home` is `$HOME`.) The daemon
-/// asks again with the path's real place, after symlinks.
+/// asks again with the path's real place, after symlinks
+/// ([`real_path_allowed`]).
 pub fn path_allowed(path: &str, home: &str) -> bool {
     let Some(ps) = parts(path) else { return false };
     if ps.iter().any(|p| NEVER.contains(p) || secret_name(p)) {
@@ -288,6 +330,20 @@ pub fn path_allowed(path: &str, home: &str) -> bool {
     }
 }
 
+/// The daemon's second look: `real` is where `asked` points after
+/// symlinks. `/proc` is judged by the name asked for (its own links, such
+/// as `/proc/mounts` → `self/mounts`, point at the reading process: never
+/// another's); everything else by both names.
+pub fn real_path_allowed(asked: &str, real: &str, home: &str) -> bool {
+    if !path_allowed(asked, home) {
+        return false;
+    }
+    if asked.starts_with("/proc/") {
+        return true;
+    }
+    path_allowed(real, home)
+}
+
 /// Mount points `df` and `findmnt` may name.
 fn mount_point(p: &str, home: &str) -> bool {
     ["/", "/home", "/boot", "/efi", "/var", "/tmp", "/usr"].contains(&p)
@@ -301,7 +357,7 @@ fn mount_point(p: &str, home: &str) -> bool {
 enum Pos {
     /// nothing
     None,
-    /// paths [`path_allowed`] lets through; at least `min`
+    /// files [`path_allowed`] lets through; at least `min`
     Paths { min: usize },
     /// plain names: a unit, a package, a device (no `/`)
     Names,
@@ -309,9 +365,9 @@ enum Pos {
     Mounts,
     /// block devices under /dev
     Devices,
-    /// a pattern, then paths (grep)
+    /// a pattern, then files (grep), unless `-e` gave the pattern
     PatternPaths,
-    /// one pattern, nothing else (grep in a pipe)
+    /// one pattern and no file (grep in a pipe), unless `-e` gave it
     Pattern,
     /// `+FORMAT` (date)
     DateFormat,
@@ -326,9 +382,10 @@ enum Pos {
 struct Spec {
     /// short flag letters that take no value
     short: &'static str,
-    /// long flags that take no value
+    /// long flags that take no value (exact)
     long: &'static [&'static str],
-    /// flags that take a value (`-n 20`, `-n20`, `--lines=20`, `--lines 20`)
+    /// flags that take a value: a short one as `-n 20` or `-n20`, a long one
+    /// only as `--lines=20` (never the next word)
     valued: &'static [&'static str],
     pos: Pos,
 }
@@ -347,7 +404,8 @@ const fn spec(
     }
 }
 
-/// The first program of a read.
+/// The first program of a read. Each one was read for what its flags do:
+/// a pure read that starts nothing and reaches no other computer.
 fn first_spec(prog: &str) -> Option<Spec> {
     Some(match prog {
         "cat" => spec("AbeEnstTuv", &[], &[], Pos::Paths { min: 1 }),
@@ -365,7 +423,13 @@ fn first_spec(prog: &str) -> Option<Spec> {
         ),
         "ls" => spec(
             "aAlhtrSR1dFGinpQsuUvX",
-            &["--all", "--almost-all", "--human-readable", "--directory"],
+            &[
+                "--all",
+                "--almost-all",
+                "--human-readable",
+                "--directory",
+                "--color",
+            ],
             &["--color", "--sort", "--time-style"],
             Pos::Paths { min: 1 },
         ),
@@ -385,6 +449,8 @@ fn first_spec(prog: &str) -> Option<Spec> {
                 "--word-regexp",
                 "--extended-regexp",
                 "--fixed-strings",
+                "--color",
+                "--colour",
             ],
             &[
                 "-e",
@@ -395,6 +461,7 @@ fn first_spec(prog: &str) -> Option<Spec> {
                 "-B",
                 "-C",
                 "--color",
+                "--colour",
             ],
             Pos::PatternPaths,
         ),
@@ -415,6 +482,7 @@ fn first_spec(prog: &str) -> Option<Spec> {
                 "--local",
                 "--print-type",
                 "--inodes",
+                "--output",
             ],
             &["-t", "--type", "-x", "--exclude-type", "--output"],
             Pos::Mounts,
@@ -447,7 +515,8 @@ fn first_spec(prog: &str) -> Option<Spec> {
         "uptime" => spec("ps", &["--pretty", "--since"], &[], Pos::None),
         "whoami" | "nproc" | "lsmod" | "vainfo" | "groups" => spec("", &[], &[], Pos::None),
         "id" => spec("unGgr", &[], &[], Pos::Names),
-        "hostname" => spec("fsdi", &[], &[], Pos::None),
+        // no flags: -f, -d and -i ask DNS
+        "hostname" => spec("", &[], &[], Pos::None),
         "locale" => spec("ak", &[], &[], Pos::Names),
         // never -s / --set
         "date" => spec(
@@ -457,7 +526,8 @@ fn first_spec(prog: &str) -> Option<Spec> {
             Pos::DateFormat,
         ),
         "lscpu" => spec("Jxy", &["--json", "--extended", "--hex"], &[], Pos::None),
-        "lspci" => spec("kvntDbmq", &[], &["-s", "-d"], Pos::None),
+        // no -q / -Q: they ask the PCI ID database over DNS
+        "lspci" => spec("kvntDbm", &[], &["-s", "-d"], Pos::None),
         "lsusb" => spec("tv", &[], &["-s", "-d"], Pos::None),
         // never -s (sets limits) or -c (another config file)
         "sensors" => spec("Aujf", &["--no-adapter", "--fahrenheit"], &[], Pos::Names),
@@ -473,7 +543,6 @@ fn first_spec(prog: &str) -> Option<Spec> {
         "glxinfo" => spec("Bl", &[], &[], Pos::None),
         // never --json / --html: they write a file
         "vulkaninfo" => spec("", &["--summary"], &[], Pos::None),
-        "gamemoded" => spec("s", &["--status"], &[], Pos::None),
         "powerprofilesctl" => spec("", &[], &[], Pos::OptSub(&["get", "list"])),
         // never -m: it never ends
         "upower" => spec(
@@ -528,6 +597,8 @@ fn first_spec(prog: &str) -> Option<Spec> {
             ]),
         ),
         "hostnamectl" => spec("", &[], &["--json"], Pos::OptSub(&["status"])),
+        // never session-status / user-status: they list every process's
+        // command line
         "loginctl" => spec(
             "",
             &["--no-pager", "--no-legend"],
@@ -538,16 +609,14 @@ fn first_spec(prog: &str) -> Option<Spec> {
                 "list-seats",
                 "show-session",
                 "show-user",
-                "session-status",
-                "user-status",
             ]),
         ),
-        // never -o / --output (a file) or debug (a debugger)
+        // list only: info prints a crashed program's command line
         "coredumpctl" => spec(
             "r",
             &["--no-pager", "--reverse", "--no-legend"],
             &["-n", "--since", "--until", "-S", "-U"],
-            Pos::Sub(&["list", "info"]),
+            Pos::Sub(&["list"]),
         ),
         // never dns / domain with values: those set them
         "resolvectl" => spec(
@@ -561,12 +630,6 @@ fn first_spec(prog: &str) -> Option<Spec> {
             &["--app", "--runtime", "--user", "--system"],
             &["--columns"],
             Pos::Sub(&["list", "info"]),
-        ),
-        "fwupdmgr" => spec(
-            "",
-            &["--json", "--no-unreported-check", "--no-metadata-check"],
-            &[],
-            Pos::Sub(&["get-devices", "get-updates", "get-history"]),
         ),
         _ => return None,
     })
@@ -587,6 +650,8 @@ fn filter_spec(prog: &str) -> Option<Spec> {
                 "--word-regexp",
                 "--extended-regexp",
                 "--fixed-strings",
+                "--color",
+                "--colour",
             ],
             &[
                 "-e",
@@ -597,6 +662,7 @@ fn filter_spec(prog: &str) -> Option<Spec> {
                 "-B",
                 "-C",
                 "--color",
+                "--colour",
             ],
             Pos::Pattern,
         ),
@@ -642,14 +708,25 @@ fn filter_spec(prog: &str) -> Option<Spec> {
     })
 }
 
-/// The flags and the other words of a program's arguments, by its spec.
-fn by_spec<'a>(
-    prog: &str,
-    args: &'a [String],
-    s: &Spec,
-) -> Result<(Vec<&'a str>, Vec<&'a str>), String> {
-    let mut flags: Vec<&str> = Vec::new();
-    let mut pos: Vec<&str> = Vec::new();
+/// A program's arguments, parsed: its flags, the values they took (by the
+/// flag that took them) and the other words.
+struct Parsed<'a> {
+    values: Vec<(String, &'a str)>,
+    pos: Vec<&'a str>,
+}
+
+impl Parsed<'_> {
+    fn has(&self, flags: &[&str]) -> bool {
+        self.values.iter().any(|(f, _)| flags.contains(&f.as_str()))
+    }
+}
+
+/// Parse like getopt, to the letter: a long option's value only after `=`
+/// (`--color . x` is `--color`, then `.` and `x`), a short one's the rest of
+/// its cluster or the next word; anything not in the spec is refused.
+fn by_spec<'a>(prog: &str, args: &'a [String], s: &Spec) -> Result<Parsed<'a>, String> {
+    let mut values: Vec<(String, &'a str)> = Vec::new();
+    let mut pos: Vec<&'a str> = Vec::new();
     let mut i = 0;
     let not = |w: &str| Err(format!("`{prog} {w}` is not on the read-only list."));
     while i < args.len() {
@@ -660,49 +737,50 @@ fn by_spec<'a>(
             break;
         }
         if let Some(long) = w.strip_prefix("--") {
-            let name = format!("--{}", long.split('=').next().unwrap_or(""));
-            if s.valued.contains(&name.as_str()) {
-                if !long.contains('=') {
-                    if i >= args.len() {
-                        return Err(format!("`{w}` needs a value."));
+            match long.split_once('=') {
+                Some((name, value)) => {
+                    let flag = format!("--{name}");
+                    if !s.valued.contains(&flag.as_str()) {
+                        return not(w);
                     }
-                    i += 1;
+                    values.push((flag, value));
                 }
-                flags.push(w);
-                continue;
+                None if s.long.contains(&w) => {}
+                None => return not(w),
             }
-            if s.long.contains(&w) {
-                flags.push(w);
-                continue;
-            }
-            return not(w);
+            continue;
         }
         if w.len() > 1 && w.starts_with('-') {
             let letters: Vec<char> = w[1..].chars().collect();
             let mut j = 0;
             while j < letters.len() {
                 let c = letters[j];
-                let as_flag = format!("-{c}");
-                if s.valued.contains(&as_flag.as_str()) {
-                    if j + 1 == letters.len() {
-                        if i >= args.len() {
-                            return Err(format!("`{as_flag}` needs a value."));
-                        }
+                let flag = format!("-{c}");
+                if s.valued.contains(&flag.as_str()) {
+                    let rest: String = letters[j + 1..].iter().collect();
+                    if rest.is_empty() {
+                        let Some(v) = args.get(i) else {
+                            return Err(format!("`{flag}` needs a value."));
+                        };
+                        values.push((flag, v.as_str()));
                         i += 1;
+                    } else {
+                        // -n20: the value is the rest of the word
+                        let at = w.len() - rest.len();
+                        values.push((flag, &w[at..]));
                     }
-                    break; // the rest is the value: -n20
+                    break;
                 }
                 if !s.short.contains(c) {
                     return not(w);
                 }
                 j += 1;
             }
-            flags.push(w);
             continue;
         }
         pos.push(w);
     }
-    Ok((flags, pos))
+    Ok(Parsed { values, pos })
 }
 
 fn plain_name(w: &str) -> bool {
@@ -714,35 +792,39 @@ fn plain_name(w: &str) -> bool {
             .all(|c| c.is_alphanumeric() || "_.:@+=,-".contains(c))
 }
 
-fn check_pos(prog: &str, flags: &[&str], pos: &[&str], p: Pos, home: &str) -> Result<(), String> {
-    let path_ok = |w: &str| {
+/// Check the words that are not flags; the files among them are returned
+/// (every one of them checked: absolute, allowed).
+fn check_pos(prog: &str, p: &Parsed, pos_rule: Pos, home: &str) -> Result<Vec<String>, String> {
+    let pos = &p.pos;
+    let file = |w: &str| -> Result<String, String> {
         if path_allowed(w, home) {
-            Ok(())
+            Ok(w.to_string())
         } else {
             Err(format!(
-                "`{w}` is not a place the assistant may read without asking (only /proc, /sys, /etc and a few of your settings folders)."
+                "`{w}` is not a place the assistant may read without asking (only /proc, /sys, /etc and a few of your settings folders, named in full)."
             ))
         }
     };
-    match p {
-        Pos::None if pos.is_empty() => Ok(()),
+    let files = |ws: &[&str]| ws.iter().map(|w| file(w)).collect::<Result<Vec<_>, _>>();
+    match pos_rule {
+        Pos::None if pos.is_empty() => Ok(vec![]),
         Pos::None => Err(format!("`{prog} {}` is not a read.", pos[0])),
         Pos::Paths { min } => {
             if pos.len() < min {
                 return Err(format!("`{prog}` needs the file it reads."));
             }
-            pos.iter().try_for_each(|w| path_ok(w))
+            files(pos)
         }
         Pos::Names => {
             if pos.iter().all(|w| plain_name(w)) {
-                Ok(())
+                Ok(vec![])
             } else {
                 Err(format!("`{prog}` takes plain names here."))
             }
         }
         Pos::Mounts => {
             if pos.iter().all(|w| mount_point(w, home)) {
-                Ok(())
+                Ok(vec![])
             } else {
                 Err(format!(
                     "`{prog}` may name only a mount point like / or /home."
@@ -754,49 +836,42 @@ fn check_pos(prog: &str, flags: &[&str], pos: &[&str], p: Pos, home: &str) -> Re
                 .iter()
                 .all(|w| w.starts_with("/dev/") && parts(w).is_some_and(|p| p.len() == 2))
             {
-                Ok(())
+                Ok(vec![])
             } else {
                 Err(format!("`{prog}` may name only a disk under /dev."))
             }
         }
         Pos::PatternPaths => {
-            let has_e = flags.iter().any(|f| {
-                *f == "-e"
-                    || f.starts_with("--regexp")
-                    || (f.starts_with('-') && !f.starts_with("--") && f.contains('e'))
-            });
-            let files = if has_e {
-                pos
-            } else {
-                pos.get(1..).unwrap_or(&[])
-            };
-            if !has_e && pos.is_empty() {
+            let has_e = p.has(&["-e", "--regexp"]);
+            let names = if has_e {
+                &pos[..]
+            } else if pos.is_empty() {
                 return Err("grep needs a pattern.".into());
-            }
-            if files.is_empty() {
+            } else {
+                &pos[1..]
+            };
+            if names.is_empty() {
                 return Err("grep reads a file here: name it.".into());
             }
-            files.iter().try_for_each(|w| path_ok(w))
+            files(names)
         }
         Pos::Pattern => {
-            let has_e = flags
-                .iter()
-                .any(|f| *f == "-e" || f.starts_with("--regexp"));
+            let has_e = p.has(&["-e", "--regexp"]);
             if (has_e && pos.is_empty()) || (!has_e && pos.len() == 1) {
-                Ok(())
+                Ok(vec![])
             } else {
                 Err("After a pipe, grep takes a pattern and no file.".into())
             }
         }
         Pos::DateFormat => {
             if pos.iter().all(|w| w.starts_with('+')) {
-                Ok(())
+                Ok(vec![])
             } else {
                 Err("`date` here only shows the date (never sets it).".into())
             }
         }
         Pos::Sub(subs) => match pos.split_first() {
-            Some((s, rest)) if subs.contains(s) && rest.iter().all(|w| plain_name(w)) => Ok(()),
+            Some((s, rest)) if subs.contains(s) && rest.iter().all(|w| plain_name(w)) => Ok(vec![]),
             Some((s, _)) if subs.contains(s) => {
                 Err(format!("`{prog} {s}` takes plain names here."))
             }
@@ -804,13 +879,13 @@ fn check_pos(prog: &str, flags: &[&str], pos: &[&str], p: Pos, home: &str) -> Re
         },
         Pos::OptSub(subs) => {
             if pos.is_empty() {
-                return Ok(());
+                return Ok(vec![]);
             }
-            check_pos(prog, flags, pos, Pos::Sub(subs), home)
+            check_pos(prog, p, Pos::Sub(subs), home)
         }
         Pos::Sets => {
             if (1..=2).contains(&pos.len()) {
-                Ok(())
+                Ok(vec![])
             } else {
                 Err("tr takes one or two sets.".into())
             }
@@ -819,7 +894,8 @@ fn check_pos(prog: &str, flags: &[&str], pos: &[&str], p: Pos, home: &str) -> Re
 }
 
 /// `pacman` queries: `-Q…` and `-Ss`/`-Si`/`-Sl`/`-Sg`, never a refresh,
-/// an install, a download or a cache clean.
+/// an install, a download or a cache clean. (`-Qo <path>` names a path
+/// pacman looks up in its own lists; it never opens it.)
 fn pacman(args: &[String]) -> Result<(), String> {
     let op = args.first().map(String::as_str).unwrap_or("");
     let ok_op = match op {
@@ -866,26 +942,48 @@ fn pacman(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-const SYSTEMCTL_READS: &[&str] = &[
-    "status",
-    "show",
+/// The properties `systemctl show -p` may print: states and numbers,
+/// never `Environment=` or a command line.
+const SHOW_PROPS: &[&str] = &[
+    "ActiveState",
+    "SubState",
+    "LoadState",
+    "UnitFileState",
+    "Result",
+    "ExecMainStatus",
+    "ExecMainCode",
+    "ExecMainStartTimestamp",
+    "ActiveEnterTimestamp",
+    "InactiveEnterTimestamp",
+    "NRestarts",
+    "MainPID",
+    "Description",
+    "FragmentPath",
+    "MemoryCurrent",
+    "MemoryPeak",
+    "CPUUsageNSec",
+    "TasksCurrent",
+    "Id",
+    "Names",
+];
+
+const SYSTEMCTL_LISTS: &[&str] = &[
     "list-units",
     "list-unit-files",
     "list-timers",
     "list-sockets",
-    "list-dependencies",
     "list-jobs",
-    "is-active",
-    "is-enabled",
-    "is-failed",
     "is-system-running",
-    "cat",
     "get-default",
 ];
 
-fn systemctl(args: &[String], home: &str) -> Result<(), String> {
+/// `systemctl`: lists and states. `status` with one unit and a bound
+/// (never `-l`: other programs' command lines in full), `show` with one unit
+/// and properties from [`SHOW_PROPS`] (never `Environment=`), never `cat`
+/// or `show-environment`.
+fn systemctl(args: &[String]) -> Result<(), String> {
     let s = spec(
-        "alq",
+        "aq",
         &[
             "--user",
             "--system",
@@ -894,7 +992,6 @@ fn systemctl(args: &[String], home: &str) -> Result<(), String> {
             "--all",
             "--no-legend",
             "--plain",
-            "--full",
             "--quiet",
         ],
         &[
@@ -906,19 +1003,60 @@ fn systemctl(args: &[String], home: &str) -> Result<(), String> {
             "-p",
             "--property",
         ],
-        Pos::Sub(SYSTEMCTL_READS),
+        Pos::None,
     );
-    let (flags, pos) = by_spec("systemctl", args, &s)?;
-    // `systemctl` alone lists units
-    if pos.is_empty() {
-        return Ok(());
+    let p = by_spec("systemctl", args, &s)?;
+    let (verb, units) = match p.pos.split_first() {
+        None => return Ok(()), // `systemctl` alone lists the units
+        Some((v, rest)) => (*v, rest),
+    };
+    if !units.iter().all(|u| plain_name(u)) {
+        return Err("systemctl takes plain unit names here.".into());
     }
-    check_pos("systemctl", &flags, &pos, s.pos, home)
+    let props: Vec<&str> = p
+        .values
+        .iter()
+        .filter(|(f, _)| f == "-p" || f == "--property")
+        .flat_map(|(_, v)| v.split(','))
+        .collect();
+    let lines: Option<u64> = p
+        .values
+        .iter()
+        .find(|(f, _)| f == "-n" || f == "--lines")
+        .and_then(|(_, v)| v.parse().ok());
+    match verb {
+        v if SYSTEMCTL_LISTS.contains(&v) && props.is_empty() => Ok(()),
+        "is-active" | "is-enabled" | "is-failed" | "list-dependencies"
+            if !units.is_empty() && props.is_empty() =>
+        {
+            Ok(())
+        }
+        "status" if units.len() == 1 && props.is_empty() => match lines {
+            Some(n) if n <= MAX_STATUS_LINES => Ok(()),
+            _ => Err(format!(
+                "systemctl status needs one unit and a bound: -n with at most {MAX_STATUS_LINES} lines."
+            )),
+        },
+        "show"
+            if units.len() == 1
+                && !props.is_empty()
+                && props.iter().all(|x| SHOW_PROPS.contains(x)) =>
+        {
+            Ok(())
+        }
+        "show" => Err(format!(
+            "systemctl show needs one unit and -p with some of: {}.",
+            SHOW_PROPS.join(", ")
+        )),
+        v => Err(format!("`systemctl {v}` is not a read here.")),
+    }
 }
 
-fn journalctl(args: &[String], home: &str) -> Result<(), String> {
+/// `journalctl`: bounded (`-n` ≤ 1000), never followed, and only the short
+/// formats (`-o verbose`/`json` carry `_CMDLINE=` and environments).
+fn journalctl(args: &[String]) -> Result<(), String> {
     let s = spec(
-        "bkqrxae",
+        "bkqrxe",
         &[
             "--user",
             "--system",
@@ -953,37 +1091,48 @@ fn journalctl(args: &[String], home: &str) -> Result<(), String> {
             "-o",
             "--output",
             "--facility",
+            "--boot",
         ],
         Pos::None,
     );
-    let (_, pos) = by_spec("journalctl", args, &s)?;
+    let p = by_spec("journalctl", args, &s)?;
     // FIELD=value matches only
-    if !pos.iter().all(|w| {
+    if !p.pos.iter().all(|w| {
         w.split_once('=').is_some_and(|(k, _)| {
             !k.is_empty() && k.chars().all(|c| c.is_ascii_uppercase() || c == '_')
         })
     }) {
         return Err("journalctl takes FIELD=value matches only.".into());
     }
-    let _ = home;
-    // bounded: -n N with N at most MAX_JOURNAL (or --list-boots)
+    const FORMATS: &[&str] = &[
+        "short",
+        "short-iso",
+        "short-iso-precise",
+        "short-precise",
+        "short-monotonic",
+        "short-unix",
+        "short-full",
+        "short-delta",
+        "cat",
+        "with-unit",
+    ];
+    if let Some((_, f)) = p
+        .values
+        .iter()
+        .find(|(f, v)| (f == "-o" || f == "--output") && !FORMATS.contains(v))
+    {
+        return Err(format!(
+            "journalctl -o {f} carries more than the messages: use short or cat."
+        ));
+    }
     if args.iter().any(|a| a == "--list-boots") {
         return Ok(());
     }
-    let mut n: Option<u64> = None;
-    for (i, a) in args.iter().enumerate() {
-        let v = if a == "-n" || a == "--lines" {
-            args.get(i + 1).map(String::as_str)
-        } else if let Some(v) = a.strip_prefix("--lines=") {
-            Some(v)
-        } else {
-            a.strip_prefix("-n")
-                .filter(|v| !v.is_empty() && !a.starts_with("--"))
-        };
-        if let Some(v) = v {
-            n = v.parse().ok();
-        }
-    }
+    let n: Option<u64> = p
+        .values
+        .iter()
+        .rfind(|(f, _)| f == "-n" || f == "--lines")
+        .and_then(|(_, v)| v.parse().ok());
     match n {
         Some(n) if (1..=MAX_JOURNAL).contains(&n) => Ok(()),
         _ => Err(format!(
@@ -1073,6 +1222,7 @@ fn ip(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// `nmcli` reads, never `--show-secrets`, never a scan.
 fn nmcli(args: &[String]) -> Result<(), String> {
     let s = spec(
         "t",
@@ -1089,22 +1239,13 @@ fn nmcli(args: &[String]) -> Result<(), String> {
         ],
         Pos::None,
     );
-    // flags come first: split there
-    let at = args
-        .iter()
-        .position(|a| !a.starts_with('-') && !is_value_of(args, a, &s))
-        .unwrap_or(args.len());
-    let (flags, _) = by_spec("nmcli", &args[..at], &s)?;
-    let _ = flags;
-    let rest: Vec<&str> = args[at..].iter().map(String::as_str).collect();
-    let ok = match rest.as_slice() {
+    let p = by_spec("nmcli", args, &s)?;
+    let ok = match p.pos.as_slice() {
         ["general" | "g"] | ["general" | "g", "status" | "permissions"] => true,
         ["device" | "d" | "dev"] | ["device" | "d" | "dev", "status"] => true,
         ["device" | "d" | "dev", "show"] => true,
         ["device" | "d" | "dev", "show", n] => plain_name(n),
-        ["device" | "d" | "dev", "wifi", "list"] => true,
         ["connection" | "c" | "con"] | ["connection" | "c" | "con", "show"] => true,
-        ["connection" | "c" | "con", "show", "--active"] => true,
         ["connection" | "c" | "con", "show", n] => plain_name(n),
         // one word shows the radio; two would switch it
         ["radio" | "r"] | ["radio" | "r", "all" | "wifi" | "wwan"] => true,
@@ -1113,49 +1254,47 @@ fn nmcli(args: &[String]) -> Result<(), String> {
     if ok {
         Ok(())
     } else {
-        Err(
-            "Only nmcli's reads (general, device, connection show, radio) here, never secrets."
-                .into(),
-        )
+        Err("Only nmcli's reads (general, device, connection show, radio) here, never secrets or a scan.".into())
     }
 }
 
-/// `w` is the value of the flag just before it.
-fn is_value_of(args: &[String], w: &String, s: &Spec) -> bool {
-    let Some(i) = args.iter().position(|a| std::ptr::eq(a, w)) else {
-        return false;
-    };
-    i > 0 && s.valued.contains(&args[i - 1].as_str())
-}
-
-/// ewe's own tools: `status`, `ewe-conf get <key>`, `ewe-plugin list`.
-/// Never `ewe-conf dump` (the whole ewe.conf, C3).
+/// ewe's own tools: exact (tool, arguments) pairs, each read in its source
+/// to be a pure read. Nothing by prefix: `ewe-setup` ignores its arguments
+/// and redeploys, `ewe-cloud status` signs in, apps open windows.
 fn ewe_tool(prog: &str, args: &[String]) -> Result<(), String> {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     let ok = match (prog, a.as_slice()) {
-        (_, ["status"] | ["status", "--json"]) => true,
+        ("ewe-game" | "ewe-power" | "ewe-bt", ["status"]) => true,
+        ("ewe-conf", ["path"]) => true,
         ("ewe-conf", ["get", key]) => {
             !key.is_empty()
                 && key
                     .chars()
                     .all(|c| c.is_alphanumeric() || "._-\"".contains(c))
         }
-        ("ewe-conf", ["path"]) => true,
-        ("ewe-plugin", ["list"]) => true,
         _ => false,
     };
     if ok {
         Ok(())
     } else {
         Err(format!(
-            "`{prog} {}` is not a read: ewe's tools are read with `status` (and `ewe-conf get <key>`).",
+            "`{prog} {}` is not on the read-only list (ewe-game status, ewe-power status, ewe-bt status, ewe-conf get <key>).",
             a.join(" ")
         ))
     }
 }
 
-/// One stage: the first program, or a filter after a pipe.
-fn stage(words: &[String], first: bool, home: &str) -> Result<(), String> {
+/// `gamemoded -s` only: with nothing else it starts the daemon.
+fn gamemoded(args: &[String]) -> Result<(), String> {
+    match args {
+        [a] if a == "-s" || a == "--status" => Ok(()),
+        _ => Err("Only `gamemoded -s` reads.".into()),
+    }
+}
+
+/// One stage: the first program, or a filter after a pipe. The files it
+/// opens are returned.
+fn stage(words: &[String], first: bool, home: &str) -> Result<Vec<String>, String> {
     let (prog, args) = words.split_first().ok_or("An empty command.")?;
     if prog.contains('/') {
         return Err("Name the program, not its path.".into());
@@ -1164,50 +1303,39 @@ fn stage(words: &[String], first: bool, home: &str) -> Result<(), String> {
         let s = filter_spec(prog).ok_or_else(|| {
             format!("A pipe may lead only into a filter (grep, head, wc …), not `{prog}`.")
         })?;
-        let (flags, pos) = by_spec(prog, args, &s)?;
-        return check_pos(prog, &flags, &pos, s.pos, home);
+        let p = by_spec(prog, args, &s)?;
+        return check_pos(prog, &p, s.pos, home);
     }
+    let none = |r: Result<(), String>| r.map(|_| Vec::new());
     match prog.as_str() {
-        "pacman" => pacman(args),
-        "systemctl" => systemctl(args, home),
-        "journalctl" => journalctl(args, home),
-        "hyprctl" => hyprctl(args),
-        "ip" => ip(args),
-        "nmcli" => nmcli(args),
-        p if p.starts_with("ewe-")
-            && p[4..]
-                .chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') =>
-        {
-            ewe_tool(p, args)
-        }
+        "pacman" => none(pacman(args)),
+        "systemctl" => none(systemctl(args)),
+        "journalctl" => none(journalctl(args)),
+        "hyprctl" => none(hyprctl(args)),
+        "ip" => none(ip(args)),
+        "nmcli" => none(nmcli(args)),
+        "gamemoded" => none(gamemoded(args)),
+        p if p.starts_with("ewe-") => none(ewe_tool(p, args)),
         p => {
             let s = first_spec(p).ok_or_else(|| format!("`{p}` is not on the read-only list."))?;
-            let (flags, pos) = by_spec(p, args, &s)?;
-            check_pos(p, &flags, &pos, s.pos, home)
+            let parsed = by_spec(p, args, &s)?;
+            check_pos(p, &parsed, s.pos, home)
         }
     }
 }
 
-/// The command as argv stages when it only reads and may run without
-/// asking; otherwise why not (the caller then asks with a card).
-pub fn read_only(cmd: &str, home: &str) -> Result<Stages, String> {
+/// The command as argv stages, with the files it opens, when it only
+/// reads; otherwise why not (the caller then asks with a card).
+pub fn read_only(cmd: &str, home: &str) -> Result<Read, String> {
     let stages = split(cmd, home)?;
+    let mut files = Vec::new();
     for (i, s) in stages.iter().enumerate() {
-        stage(s, i == 0, home)?;
+        files.extend(stage(s, i == 0, home)?);
     }
-    Ok(stages)
+    Ok(Read { stages, files })
 }
 
-/// Every path a read names (for the daemon's second look after symlinks).
-pub fn paths_in(stages: &Stages) -> Vec<String> {
-    stages
-        .iter()
-        .flatten()
-        .filter(|w| w.starts_with('/'))
-        .cloned()
-        .collect()
-}
+// ── the network ─────────────────────────────────────────────────────────────
 
 /// Programs that reach other computers whatever they are asked (an
 /// interpreter or a shell counts: it can do anything).
@@ -1273,6 +1401,7 @@ const NETWORK: &[&str] = &[
     "msmtp",
     "kdeconnect-cli",
     "ewe-sync",
+    "ewe-cloud",
     "xargs",
 ];
 
@@ -1303,7 +1432,7 @@ fn programs(cmd: &str) -> Vec<(String, Vec<String>)> {
 }
 
 /// Could this command reach the network (or another computer)? A broad
-/// net, for the card's warning: it is never what makes a command a read.
+/// net, for the card's warning and the last word on a read.
 pub fn network_capable(cmd: &str) -> bool {
     let reaches = |p: &str, args: &[String]| {
         let has = |x: &str| args.iter().any(|a| a == x);
@@ -1338,10 +1467,21 @@ pub fn network_capable(cmd: &str) -> bool {
                         || (a.contains(':') && !a.starts_with(['/', '~', '.', '-']))
                 }),
                 "ewe-conf" => ["push", "pull", "sync"].iter().any(|x| has(x)),
-                "fwupdmgr" => ["refresh", "update", "upgrade", "download", "install"]
-                    .iter()
-                    .any(|x| has(x)),
-                "nmcli" => has("up") || has("connect"),
+                "fwupdmgr" => [
+                    "refresh",
+                    "update",
+                    "upgrade",
+                    "download",
+                    "install",
+                    "get-updates",
+                ]
+                .iter()
+                .any(|x| has(x)),
+                // a wifi list asks NetworkManager to scan
+                "nmcli" => {
+                    has("up") || has("connect") || has("rescan") || (has("wifi") && has("list"))
+                }
+                "resolvectl" => has("query") || has("service") || has("openpgp") || has("tlsa"),
                 "flatpak" => [
                     "install",
                     "update",
@@ -1352,7 +1492,10 @@ pub fn network_capable(cmd: &str) -> bool {
                 ]
                 .iter()
                 .any(|x| has(x)),
-                "resolvectl" => has("query") || has("service") || has("openpgp") || has("tlsa"),
+                "lspci" => args
+                    .iter()
+                    .any(|a| a.starts_with('-') && a.contains(['q', 'Q'])),
+                "hostname" => !args.is_empty(),
                 _ => false,
             }
     };
@@ -1363,70 +1506,99 @@ pub fn network_capable(cmd: &str) -> bool {
 }
 
 /// May the Assistant run this without asking? Only a read from the list
-/// that cannot reach the network (two checks, each enough to say no).
-pub fn auto_allowed(cmd: &str, home: &str) -> Result<Stages, String> {
-    let s = read_only(cmd, home)?;
+/// that cannot reach the network (two checks, each enough to say no). The
+/// daemon then checks its files again where they really point, and runs it
+/// in the sandbox.
+pub fn auto_allowed(cmd: &str, home: &str) -> Result<Read, String> {
+    let r = read_only(cmd, home)?;
     if network_capable(cmd) {
         return Err("It can reach the network, so it asks first.".into());
     }
-    Ok(s)
+    Ok(r)
 }
+
+/// Places a command may not name at all when the Assistant asks for it:
+/// keys, keyrings, password stores, shell histories, cloud and agent
+/// credentials, browser data.
+const SECRET_PLACES: &[&str] = &[
+    ".ssh",
+    ".gnupg",
+    "keyrings",
+    "kwalletd",
+    ".password-store",
+    "ewe-safe/",
+    ".local/share/ewe-safe",
+    ".kdbx",
+    "id_rsa",
+    "id_ed25519",
+    "id_ecdsa",
+    "/etc/shadow",
+    "/etc/gshadow",
+    ".mozilla",
+    ".librewolf",
+    "google-chrome",
+    "chromium/",
+    "bravesoftware",
+    "ewe-browser/",
+    ".netrc",
+    ".pgpass",
+    "git-credentials",
+    "gh/hosts.yml",
+    ".config/hub",
+    "system-connections",
+    "wpa_supplicant",
+    "_history",
+    ".histfile",
+    "fish/fish_history",
+    ".claude/",
+    ".claude.json",
+    ".aws/",
+    ".docker/config",
+    ".kube/",
+    "rclone/",
+    ".npmrc",
+    ".pypirc",
+    ".cargo/credentials",
+];
 
 /// What the Assistant may never run, not even after a click: Shaun's own
 /// controls (its switches come from the user, never from a model, RFC-007
-/// C1 and docs/ASSISTANT.md 8), and another agent (which would bring its
-/// own permissions along).
+/// C1 and docs/ASSISTANT.md 8), another agent (which would bring its own
+/// permissions along), and anything that names a secret's place.
 pub fn assistant_refuses(cmd: &str) -> Option<&'static str> {
     let low = cmd.to_lowercase();
     let words: Vec<&str> = low
-        .split(|c: char| c.is_whitespace() || "|;&()`'\"$".contains(c))
+        .split(|c: char| c.is_whitespace() || "|;&()`'\"$=".contains(c))
         .filter(|w| !w.is_empty())
-        .map(|w| w.rsplit('/').next().unwrap_or(w))
         .collect();
+    let base = |w: &&str| w.rsplit('/').next().unwrap_or(w).to_string();
     if low.contains("companion.db") || low.contains("ewe-companion.sock") {
         return Some("Shaun's own store and socket are off limits to the assistant.");
     }
-    // keys, keyrings, password stores and browser profiles: not even a card
-    // (a mail could ask for them; one click would put them in a model's
-    // context)
-    const SECRET_PLACES: &[&str] = &[
-        ".ssh",
-        ".gnupg",
-        "keyrings",
-        "kwalletd",
-        ".password-store",
-        "ewe-safe/",
-        ".local/share/ewe-safe",
-        ".kdbx",
-        "id_rsa",
-        "id_ed25519",
-        "id_ecdsa",
-        "/etc/shadow",
-        "/etc/gshadow",
-        "/environ",
-        ".mozilla",
-        "google-chrome",
-        "chromium/",
-        "bravesoftware",
-        "ewe-browser/",
-        ".netrc",
-        "git-credentials",
-        "gh/hosts.yml",
-        "system-connections",
-    ];
-    if SECRET_PLACES.iter().any(|p| low.contains(p)) {
-        return Some("The assistant never touches your keys, keyrings, passwords or browser data.");
+    // keys, keyrings, password stores, histories and credentials: not even
+    // a card (a mail could ask for them; one click would put them in a
+    // model's context). A process's environment by its path's end only:
+    // ~/.config/environment.d is a settings folder
+    if SECRET_PLACES.iter().any(|p| low.contains(p))
+        || words
+            .iter()
+            .any(|w| w.trim_end_matches('/').ends_with("/environ"))
+    {
+        return Some(
+            "The assistant never touches your keys, keyrings, passwords, histories or browser data.",
+        );
     }
-    if let Some(i) = words
+    let bases: Vec<String> = words.iter().map(base).collect();
+    if let Some(i) = bases
         .iter()
-        .position(|w| *w == "ewe-companion" || *w == "ewe-companiond")
-        && words.get(i + 1) != Some(&"status")
+        .position(|w| w == "ewe-companion" || w == "ewe-companiond")
+        && bases.get(i + 1).map(String::as_str) != Some("status")
     {
         return Some("The assistant cannot change Shaun itself: its switches are yours.");
     }
-    if words
+    if bases
         .iter()
-        .any(|w| ["claude", "codex", "opencode", "gemini", "aider", "goose"].contains(w))
+        .any(|w| ["claude", "codex", "opencode", "gemini", "aider", "goose"].contains(&w.as_str()))
     {
         return Some("The assistant cannot start another agent.");
     }
@@ -1452,26 +1624,29 @@ mod tests {
             "pacman -Qqe",
             "pacman -Ss steam",
             "pacman -Qo /usr/bin/ls",
-            "systemctl status ewe-companion.service --user",
+            "systemctl --user status ewe-companion.service -n 20",
+            "systemctl status bluetooth --lines=10 --no-pager",
             "systemctl --user list-units --failed --no-pager",
             "systemctl is-active bluetooth",
+            "systemctl show bluetooth -p ActiveState,SubState",
             "systemctl",
             "journalctl -n 50 --no-pager -u NetworkManager",
             "journalctl --user -u ewe.service -n 200 -p err --no-pager",
             "journalctl -b -n50",
             "journalctl --lines=20 _COMM=Hyprland",
+            "journalctl -n 20 -o short-iso",
             "hyprctl monitors -j",
             "hyprctl -j clients",
             "hyprctl -j getoption general:gaps_in",
             "ewe-game status",
             "ewe-power status",
+            "ewe-bt status",
             "ewe-conf get desktop.game.level",
-            "ewe-safe status",
-            "ewe-plugin list",
             "lsblk -f",
             "lsblk -J -o NAME,SIZE /dev/nvme0n1",
             "df -h",
             "df -h /home",
+            "df -h /",
             "free -h",
             "uname -a",
             "uptime",
@@ -1482,22 +1657,28 @@ mod tests {
             "sensors -j",
             "nmcli general status",
             "nmcli -t -f NAME,TYPE connection show",
-            "nmcli device wifi list",
             "nmcli radio wifi",
             "cat /proc/meminfo",
+            "cat /proc/mounts",
+            "cat /proc/net/dev",
             "cat /proc/pressure/cpu",
             "cat /sys/class/power_supply/BAT0/capacity",
             "cat /etc/os-release",
             "head -n 20 /etc/pacman.conf",
             "tail -n 5 /proc/loadavg",
             "ls -la /etc/modules-load.d",
+            "ls --color=never /etc/modules-load.d",
             "ls ~/.config/hypr",
+            "ls ~/.config/environment.d",
             "cat ~/.config/hypr/generated/user.lua",
             "grep -i vrr ~/.config/hypr/hyprland.conf",
             "grep -n ParallelDownloads /etc/pacman.conf",
+            "grep --color=never -n Color /etc/pacman.conf",
+            "grep -e Color /etc/pacman.conf",
             "stat -c %a /etc/pacman.conf",
             "pacman -Q | grep -i steam",
             "pacman -Qqe | wc -l",
+            "pacman -Q | grep -ie steam",
             "journalctl -n 300 --no-pager | grep -i error | tail -n 20",
             "lsmod | grep ntsync",
             "cat /proc/cpuinfo | grep \"model name\" | head -n 1",
@@ -1513,12 +1694,13 @@ mod tests {
             "upower -d",
             "brightnessctl get",
             "flatpak list",
-            "fwupdmgr get-devices --json",
             "which steam",
             "id -nG",
             "findmnt /",
             "zramctl",
             "swapon --show",
+            "gamemoded -s",
+            "hostname",
             "cat /usr/share/ewe/VERSION",
             "cat ~/.local/share/ewe/VERSION",
         ] {
@@ -1531,7 +1713,7 @@ mod tests {
     }
 
     #[test]
-    fn writers_and_shells_are_not_reads() {
+    fn writers_starters_and_shells_are_not_reads() {
         for c in [
             "pacman -S steam",
             "pacman -Sy",
@@ -1545,11 +1727,27 @@ mod tests {
             "systemctl --user restart ewe.service",
             "systemctl enable foo",
             "systemctl show-environment",
-            "systemctl -H server status x",
+            "systemctl --user show",
+            "systemctl show bluetooth",
+            "systemctl show bluetooth -p Environment",
+            "systemctl show bluetooth -p ActiveState,Environment",
+            "systemctl show bluetooth --property=ExecStart",
+            "systemctl cat bluetooth",
+            "systemctl status",
+            "systemctl status bluetooth",
+            "systemctl status bluetooth -l -n 5",
+            "systemctl status bluetooth --full -n 5",
+            "systemctl status bluetooth -n 500",
+            "systemctl status a b -n 5",
+            "systemctl -H server status x -n 5",
             "journalctl -f",
             "journalctl -n 50 -f",
             "journalctl",
             "journalctl -n 5000",
+            "journalctl -n 5 -o verbose",
+            "journalctl -n 5 -o json",
+            "journalctl -n 5 --output=json-pretty",
+            "journalctl -n 5 -o export",
             "journalctl --vacuum-size=1M -n 5",
             "journalctl -n 5 --cursor-file=/tmp/x",
             "hyprctl dispatch exit",
@@ -1561,6 +1759,13 @@ mod tests {
             "ewe-game on",
             "ewe-power set auto",
             "ewe-safe list",
+            "ewe-safe status",
+            "ewe-setup status",
+            "ewe-castd status",
+            "ewe-cloud status",
+            "ewe-terminal-here status",
+            "ewe-plugin list",
+            "ewe-files-app status",
             "ip link set wlan0 down",
             "ip addr add 10.0.0.1/24 dev eth0",
             "ip netns exec x bash",
@@ -1569,8 +1774,15 @@ mod tests {
             "nmcli --show-secrets connection show home",
             "nmcli connection up home",
             "nmcli networking off",
+            "nmcli device wifi list",
             "date -s 2020-01-01",
             "hostname evil",
+            "hostname -f",
+            "hostname -i",
+            "lspci -q",
+            "lspci -kq",
+            "gamemoded",
+            "gamemoded -r",
             "sensors -s",
             "free -s 1",
             "findmnt -p",
@@ -1586,8 +1798,13 @@ mod tests {
             "powerprofilesctl set performance",
             "resolvectl dns wlan0 1.1.1.1",
             "coredumpctl debug",
+            "coredumpctl info",
             "coredumpctl dump -o /tmp/core",
             "loginctl terminate-user you",
+            "loginctl session-status",
+            "loginctl user-status",
+            "fwupdmgr get-updates --json",
+            "fwupdmgr get-devices",
             "flatpak install x",
             "tail -f /var/log/x",
             "tail -n 5 -f /proc/loadavg",
@@ -1641,6 +1858,57 @@ mod tests {
     }
 
     #[test]
+    fn a_value_never_hides_a_file() {
+        // the security review's finds (2026-12-13): `--color` took the next
+        // word as its value, so the file after it was never checked; a
+        // post-pipe grep knew only a bare `-e`
+        for c in [
+            "grep --color . .zsh_history /etc/hostname",
+            "grep --color . .claude/.credentials.json /etc/hostname",
+            "grep --colour . .zsh_history /etc/hostname",
+            "ls -R --color . /etc/hostname",
+            "ls --sort time .ssh",
+            "grep -e . .zsh_history /etc/hostname",
+            "grep -ie . .zsh_history",
+            "grep -ve x .zsh_history",
+            "cat /etc/hostname | grep -ie . .zsh_history",
+            "cat /etc/hostname | grep -e . .zsh_history",
+            "cat /etc/hostname | grep --regexp=. .zsh_history",
+            "cat /etc/hostname | grep . .zsh_history",
+            "head -n 1 .zsh_history",
+            "grep x relative/file",
+            "cat ./x",
+        ] {
+            assert!(
+                !reads(c),
+                "{c} should not be a read: {:?}",
+                read_only(c, HOME)
+            );
+        }
+        // and every file a read opens is reported, for the second look
+        let r = read_only(
+            "grep -n Color /etc/pacman.conf ~/.config/kitty/kitty.conf",
+            HOME,
+        )
+        .unwrap();
+        assert_eq!(
+            r.files,
+            ["/etc/pacman.conf", "/home/you/.config/kitty/kitty.conf"]
+        );
+        let r = read_only("grep -e Color /etc/pacman.conf", HOME).unwrap();
+        assert_eq!(r.files, ["/etc/pacman.conf"]);
+        // mount points, devices and pacman's names are no files to open
+        for c in [
+            "df -h /",
+            "findmnt /",
+            "lsblk /dev/nvme0n1",
+            "pacman -Qo /usr/bin/ls",
+        ] {
+            assert!(read_only(c, HOME).unwrap().files.is_empty(), "{c}");
+        }
+    }
+
+    #[test]
     fn secrets_and_private_places_are_never_read() {
         for c in [
             "cat ~/.ssh/id_ed25519",
@@ -1656,6 +1924,16 @@ mod tests {
             "cat ~/.config/gh/hosts.yml",
             "cat ~/.netrc",
             "cat ~/.bash_history",
+            "cat ~/.zsh_history",
+            "cat ~/.claude/.credentials.json",
+            "cat ~/.aws/credentials",
+            "cat ~/.docker/config.json",
+            "cat ~/.kube/config",
+            "cat ~/.config/rclone/rclone.conf",
+            "cat ~/.pgpass",
+            "cat ~/.git-credentials",
+            "cat ~/.npmrc",
+            "cat ~/.local/share/fish/fish_history",
             "ls ~",
             "ls /home/you",
             "ls ~/Documents",
@@ -1694,6 +1972,28 @@ mod tests {
         assert!(path_allowed("/home/you/.config/kitty/kitty.conf", HOME));
         assert!(!path_allowed("/home/you/.config/kittyx/a", HOME));
         assert!(!path_allowed("/home/youx/.config/hypr/a", HOME));
+        // the second look: /proc by its name, the rest by both
+        assert!(real_path_allowed("/proc/mounts", "/proc/4242/mounts", HOME));
+        assert!(real_path_allowed(
+            "/proc/net/dev",
+            "/proc/4242/net/dev",
+            HOME
+        ));
+        assert!(!real_path_allowed(
+            "/proc/self/environ",
+            "/proc/4242/environ",
+            HOME
+        ));
+        assert!(real_path_allowed(
+            "/etc/os-release",
+            "/usr/lib/os-release",
+            HOME
+        ));
+        assert!(!real_path_allowed(
+            "/home/you/.config/kitty/x",
+            "/home/you/.ssh/id_ed25519",
+            HOME
+        ));
     }
 
     #[test]
@@ -1715,11 +2015,20 @@ mod tests {
             "tailscale status",
             "gh auth status",
             "resolvectl query example.com",
+            "lspci -q",
+            "hostname -f",
+            "ewe-cloud status",
+            "fwupdmgr get-updates",
         ] {
             assert!(!reads(c), "{c}");
             assert!(network_capable(c), "{c} can reach the network");
         }
-        for c in ["ls /etc", "df -h", "cat /proc/meminfo | grep Mem"] {
+        for c in [
+            "ls /etc",
+            "df -h",
+            "cat /proc/meminfo | grep Mem",
+            "hostname",
+        ] {
             assert!(!network_capable(c), "{c}");
         }
         assert!(network_capable("sudo curl x"));
@@ -1729,24 +2038,24 @@ mod tests {
 
     #[test]
     fn reads_become_argv_without_a_shell() {
-        let s = read_only(r#"grep -i "model name" /proc/cpuinfo | head -n 1"#, HOME).unwrap();
+        let r = read_only(r#"grep -i "model name" /proc/cpuinfo | head -n 1"#, HOME).unwrap();
         assert_eq!(
-            s,
+            r.stages,
             [
                 vec!["grep", "-i", "model name", "/proc/cpuinfo"],
                 vec!["head", "-n", "1"]
             ]
         );
-        let s = read_only("ls ~/.config/hypr", HOME).unwrap();
-        assert_eq!(s, [vec!["ls", "/home/you/.config/hypr"]]);
-        assert_eq!(paths_in(&s), ["/home/you/.config/hypr"]);
+        let r = read_only("ls ~/.config/hypr", HOME).unwrap();
+        assert_eq!(r.stages, [vec!["ls", "/home/you/.config/hypr"]]);
+        assert_eq!(r.files, ["/home/you/.config/hypr"]);
         // a pipe inside quotes is a pattern, not a pipe
-        let s = read_only("grep -E 'a|b' /etc/hosts", HOME).unwrap();
-        assert_eq!(s.len(), 1);
+        let r = read_only("grep -E 'a|b' /etc/hosts", HOME).unwrap();
+        assert_eq!(r.stages.len(), 1);
     }
 
     #[test]
-    fn shaun_itself_and_other_agents_are_off_limits() {
+    fn shaun_itself_secrets_and_other_agents_are_off_limits() {
         for c in [
             "ewe-companion assistant on",
             "ewe-companion debug confirm x",
@@ -1756,24 +2065,33 @@ mod tests {
             "claude -p 'do it' --dangerously-skip-permissions",
             "echo x | codex exec",
             "systemctl --user stop ewe-companion.service && opencode",
-        ] {
-            assert!(assistant_refuses(c).is_some(), "{c}");
-        }
-        // a package query that mentions a name is not running it
-        assert!(assistant_refuses("pacman -Qs claude-code-x").is_none());
-        assert!(assistant_refuses("ewe-companion status").is_none());
-        for c in [
             "cat ~/.ssh/id_ed25519",
             "cp ~/.ssh/id_rsa /tmp/x",
             "ls ~/.local/share/keyrings",
             "tar czf /tmp/k.tgz ~/.gnupg",
             "cat /proc/1/environ",
+            "cat /proc/self/environ | tr '\\0' '\\n'",
             "sqlite3 ~/.mozilla/firefox/x/logins.json",
             "cat ~/.config/gh/hosts.yml",
             "cat ~/Documents/passwords.kdbx | base64",
+            "cat ~/.zsh_history",
+            "grep token ~/.bash_history",
+            "cat ~/.claude/.credentials.json",
+            "aws s3 ls --profile x && cat ~/.aws/credentials",
+            "cat ~/.docker/config.json",
+            "kubectl --kubeconfig ~/.kube/config get pods",
+            "cat ~/.config/rclone/rclone.conf",
+            "cat ~/.pgpass",
+            "cat ~/.npmrc",
         ] {
             assert!(assistant_refuses(c).is_some(), "{c}");
         }
+        assert!(assistant_refuses("ewe-companion status").is_none());
         assert!(assistant_refuses("systemctl --user status ewe-companion.service").is_none());
+        // a package query that mentions a name is not running it
+        assert!(assistant_refuses("pacman -Qs claude-code-x").is_none());
+        // "/environ" only as a path's end: environment.d is settings
+        assert!(assistant_refuses("ls ~/.config/environment.d").is_none());
+        assert!(assistant_refuses("cat ~/.config/environment.d/ewe.conf").is_none());
     }
 }

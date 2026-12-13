@@ -115,6 +115,8 @@ check 'grep -q "Shaun has $N ideas for this computer" "$W/fakes/notify.log"' "a 
 for s in LS27D60xU ntsync Ultra "Game mode" "100 %" fwupd; do
   check '! grep -qF "$s" "$W/fakes/notify.log"' "…no idea's words in a notification: $s" ""
 done
+check '[ "$(advice "[a for a in r[\"advice\"][\"items\"] if a[\"id\"] == \"power-limits\"][0][\"why\"]")" = "Your laptop runs at up to 37 W in every power mode. Quiet power limits hold Balanced at 17 W, like Windows." ]' \
+      "the power idea reads ewe-power's mode and says it plainly" "$(advice '[a for a in r["advice"]["items"] if a["id"] == "power-limits"]')"
 check '[ "$(advice "[a for a in r[\"advice\"][\"items\"] if a[\"id\"] == \"display-refresh:DP-1\"][0][\"why\"]")" = "LS27D60xU (DP-1) runs at 60 Hz, and it can do 100 Hz at 2560×1440." ]' \
       "…the refresh idea is about this display" "$(advice '[a for a in r["advice"]["items"] if a["id"].startswith("display")]')"
 
@@ -244,6 +246,17 @@ wait_for '[ -n "$(job_status "$J")" ] && [ "$(job_status "$J")" != running ]' 10
 check '[ "$(job_status "$J")" = done ]' "a password typed ahead: the job still ends" "$(cli jobs)"
 L=$(job_lines "$J")
 check '! echo "$L" | grep -q hunter2 && ! grep -rqs hunter2 "$JD"' "…and the echoed password is left out of its lines and its file" "$L"
+# typed ahead during a build's output, long before a prompt in German: the
+# input log takes every typed line out, whatever the prompt says
+island
+out=$(cli ask '$ echo building; sleep 1.5; echo more-output; sleep 1; read -s -p "[sudo] Passwort für you: " p; echo; echo got-${#p}-chars')
+out=$(cli debug confirm "$(echo "$out" | js 'r["confirm"]["token"]')" terminal)
+J=$(echo "$out" | js 'r.get("job") or ""')
+wait_for '[ -n "$(job_status "$J")" ] && [ "$(job_status "$J")" != running ]' 120
+L=$(job_lines "$J")
+check '[ "$(job_status "$J")" = done ] && echo "$L" | grep -q more-output && echo "$L" | grep -q got-7-chars' "typed ahead mid-output before a German prompt: the job ends" "$L"
+check '! echo "$L" | grep -q hunter2 && ! grep -rqs hunter2 "$JD"' "…and the password is in no line and no file" "$L"
+check '[ ! -e "$JD/$J.in" ] && [ ! -e "$JD/$J.log" ]' "…the typed keys' log and the raw log are gone when it ends" "$(ls -la "$JD" 2>&1)"
 unset FAKE_TERM_TYPE FAKE_TERM_TYPE_AHEAD
 # the window closed before the end
 island

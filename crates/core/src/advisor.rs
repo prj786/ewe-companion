@@ -161,8 +161,17 @@ impl Game {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Power {
     pub supported: bool,
+    /// ewe holds a lower limit right now (false on Performance, under
+    /// thermald, with locked zones … even when the choice is auto)
     pub on: bool,
+    /// the choice in effect: `auto` or `off` (`None` from an ewe-power that
+    /// does not say)
+    pub mode: Option<String>,
     pub pl1_w: Option<f64>,
+    /// the firmware's own sustained limit: what it draws in every mode
+    pub firmware_pl1_w: Option<f64>,
+    /// the processor's base power: what Balanced holds with limits on
+    pub base_w: Option<f64>,
     pub laptop: Option<bool>,
 }
 
@@ -171,13 +180,14 @@ impl Power {
         if v.get("ok").and_then(Value::as_bool) == Some(false) {
             return None;
         }
+        let num = |k: &str| v.get(k).and_then(Value::as_f64);
         Some(Power {
             supported: v.get("supported")?.as_bool()?,
             on: v.get("on").and_then(Value::as_bool).unwrap_or(false),
-            pl1_w: v
-                .get("pl1_w")
-                .and_then(Value::as_f64)
-                .or_else(|| v.get("firmware_pl1_w").and_then(Value::as_f64)),
+            mode: v.get("mode").and_then(Value::as_str).map(str::to_string),
+            pl1_w: num("pl1_w"),
+            firmware_pl1_w: num("firmware_pl1_w"),
+            base_w: num("base_w"),
             laptop: v.get("laptop").and_then(Value::as_bool),
         })
     }
@@ -263,16 +273,25 @@ impl Facts {
         }
         if let Some(p) = &self.power {
             l.push(format!(
-                "power limits: {}{}",
+                "power limits: {}{}{}",
                 if !p.supported {
-                    "not supported"
-                } else if p.on {
-                    "on"
+                    "not supported".to_string()
                 } else {
-                    "off"
+                    format!(
+                        "chosen {}, {}",
+                        p.mode.as_deref().unwrap_or("unknown"),
+                        if p.on {
+                            "holding now"
+                        } else {
+                            "not holding now"
+                        }
+                    )
                 },
-                p.pl1_w
-                    .map(|w| format!(", PL1 {w:.0} W"))
+                p.firmware_pl1_w
+                    .map(|w| format!(", firmware PL1 {w:.0} W"))
+                    .unwrap_or_default(),
+                p.base_w
+                    .map(|w| format!(", base {w:.0} W"))
                     .unwrap_or_default()
             ));
         }
@@ -419,6 +438,10 @@ pub struct Advice {
     pub action: Act,
     /// `rule` (Shaun's own) or `assistant` (the Assistant's own idea)
     pub source: String,
+    /// the Assistant said a rule's idea in its own words (its action stays
+    /// Shaun's); the island marks it like the Assistant's own
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reworded: bool,
 }
 
 fn idea(id: &str, title: &str, why: String, action: Act) -> Advice {
@@ -428,6 +451,7 @@ fn idea(id: &str, title: &str, why: String, action: Act) -> Advice {
         why,
         action,
         source: "rule".into(),
+        reworded: false,
     }
 }
 
@@ -521,22 +545,29 @@ fn game_auto(f: &Facts) -> Option<Advice> {
     ))
 }
 
-/// The processor draws the same in every profile: quiet limits help.
+/// Quiet power limits are off (the choice, `mode`, not whether they hold
+/// right now: `on` is false on Performance, under thermald, with locked
+/// zones, while the service starts …). For a computer updated to this
+/// feature they start off (the owner, 2026-12-13), so this is how they get
+/// turned on. Undo puts the choice back to off.
 fn power_limits(f: &Facts) -> Option<Advice> {
     let p = f.power.as_ref()?;
-    if !p.supported || p.on {
+    if !p.supported || p.mode.as_deref() != Some("off") {
         return None;
     }
     let draw = p
-        .pl1_w
+        .firmware_pl1_w
+        .or(p.pl1_w)
         .map(|w| format!("up to {w:.0} W"))
-        .unwrap_or_else(|| "the same power".into());
+        .unwrap_or_else(|| "its full power".into());
+    let hold = p
+        .base_w
+        .map(|w| format!("hold Balanced at {w:.0} W, like Windows"))
+        .unwrap_or_else(|| "let Balanced and Power saver use less, like Windows".into());
     Some(idea(
         "power-limits",
-        "Quieter power profiles",
-        format!(
-            "The processor draws {draw} whatever the power profile; power limits let Quiet and Balanced use less, so it runs cooler and quieter."
-        ),
+        "Quieter power modes",
+        format!("Your laptop runs at {draw} in every power mode. Quiet power limits {hold}."),
         Act::Command {
             label: "Turn them on".into(),
             command: "ewe-power set auto".into(),
@@ -941,7 +972,10 @@ mod tests {
             power: Some(Power {
                 supported: true,
                 on: false,
+                mode: Some("off".into()),
                 pl1_w: Some(37.0),
+                firmware_pl1_w: Some(37.0),
+                base_w: Some(17.0),
                 laptop: Some(true),
             }),
             steam: true,
@@ -988,7 +1022,10 @@ mod tests {
             "{}",
             all[1].why
         );
-        assert!(all[3].why.contains("up to 37 W"), "{}", all[3].why);
+        assert_eq!(
+            all[3].why,
+            "Your laptop runs at up to 37 W in every power mode. Quiet power limits hold Balanced at 17 W, like Windows."
+        );
         match &all[3].action {
             Act::Command { command, undo, .. } => {
                 assert_eq!(command, "ewe-power set auto");
@@ -1111,12 +1148,32 @@ mod tests {
         f.power = Some(Power {
             supported: true,
             on: true,
+            mode: Some("auto".into()),
             ..Default::default()
         });
         assert!(ids(&f).is_empty());
+        // chosen auto but not holding (Performance, thermald, locked zones,
+        // the service starting): turning it "on" again would change nothing
         f.power.as_mut().unwrap().on = false;
+        assert!(ids(&f).is_empty(), "mode auto is on, whatever holds now");
+        // an ewe-power that does not say its mode: nothing to say
+        f.power.as_mut().unwrap().mode = None;
+        assert!(ids(&f).is_empty());
+        f.power.as_mut().unwrap().mode = Some("off".into());
         assert_eq!(ids(&f), ["power-limits"]);
-        assert!(ideas(&f)[0].why.contains("the same power"));
+        assert_eq!(
+            ideas(&f)[0].why,
+            "Your laptop runs at its full power in every power mode. Quiet power limits let Balanced and Power saver use less, like Windows."
+        );
+        // the real ewe-power's status (ewe ad61954), updated machine
+        let p = Power::from_json(&json!({"ok": true, "supported": true, "reason": "Off: turn it on in Settings.",
+            "on": false, "mode": "off", "mechanism": "firmware", "profile": "balanced", "base_w": 17,
+            "pl1_w": 37, "pl2_w": 40, "firmware_pl1_w": 37, "firmware_pl2_w": 40, "laptop": true,
+            "zones": [], "errors": []})).unwrap();
+        assert_eq!(
+            (p.mode.as_deref(), p.base_w, p.firmware_pl1_w),
+            (Some("off"), Some(17.0), Some(37.0))
+        );
     }
 
     #[test]
@@ -1248,7 +1305,10 @@ mod tests {
     fn the_summary_says_nothing_of_the_users_own() {
         let s = owner_box().summary();
         assert!(s.contains("ewe 0.57.0-beta; a laptop"), "{s}");
-        assert!(s.contains("power limits: off, PL1 37 W"), "{s}");
+        assert!(
+            s.contains("power limits: chosen off, not holding now, firmware PL1 37 W, base 17 W"),
+            "{s}"
+        );
         assert!(
             s.contains("display LS27D60xU (DP-1): 2560x1440 at 100 Hz"),
             "{s}"

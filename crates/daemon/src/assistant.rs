@@ -281,7 +281,7 @@ const NOT_READY: &str =
     "The assistant needs Claude Code (pacman -S claude-code, then run claude once to log in).";
 
 /// The plan's weekly window at 90 % or more: scheduled runs wait.
-fn plan_full(hub: &Hub) -> bool {
+pub fn plan_full(hub: &Hub) -> bool {
     hub.plan_used().is_some_and(|p| p >= 90.0)
 }
 
@@ -585,7 +585,7 @@ fn cli_path() -> String {
 /// `claude` as the Assistant runs it (docs/ASSISTANT.md, security 1–3): no
 /// shell, no files, none of the user's own Claude Code setup, Shaun's gate
 /// for every tool, the connectors that are off taken away.
-fn claude_command(s: &Settings, token: &str) -> Command {
+fn claude_command(s: &Settings, kind: Kind, token: &str) -> Command {
     let wait_ms = (core::ASK_WAIT_S + 120) * 1000;
     let mcp = json!({"mcpServers": {core::OWN_SERVER: {
         "type": "stdio", "command": cli_path(), "args": ["mcp", "--token", token],
@@ -616,10 +616,12 @@ fn claude_command(s: &Settings, token: &str) -> Command {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    // a setup check looks at this computer only: every connector goes,
+    // the ones that are on too (the gate refuses them as well)
     let off: Vec<String> = s
         .connectors
         .iter()
-        .filter(|(_, on)| !on)
+        .filter(|(_, on)| !on || kind == Kind::Setup)
         .map(|(n, _)| format!("mcp__{}", core::connector_key(n)))
         .collect();
     if !off.is_empty() {
@@ -826,9 +828,10 @@ async fn drive(
         &serde_json::to_string(&items).unwrap_or_else(|_| "[]".into()),
         error.as_deref(),
     );
-    // the run is over: its commands stop, its token stops working, its
-    // cards go
-    crate::jobs::stop_assistant(&hub, Some(&id));
+    // the run is over: its token stops working, its cards go; the commands
+    // the user allowed it run on as the user's (only Off, Pause or a Stop
+    // end them: a `sudo pacman -Syu` never stops mid-way)
+    crate::jobs::hand_to_user(&hub, &id);
     let cards: Vec<String> = {
         let mut l = live(&hub);
         l.runs.remove(&id);
@@ -889,7 +892,7 @@ async fn drive_inner(
         since: &since,
         said: &said,
     });
-    let mut child = claude_command(&s, token)
+    let mut child = claude_command(&s, kind, token)
         .spawn()
         .map_err(|_| Ended::Failed("Could not start Claude Code.".into()))?;
     let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
@@ -1392,6 +1395,9 @@ fn keep_suggestion(
     {
         return Err(why);
     }
+    if !command.is_empty() && looks_like_it_holds_a_secret(command) {
+        return Err(SECRET_COMMAND.into());
+    }
     hub.store().item_add(&ItemRow {
         id: new_id("i"),
         run: Some(run.to_string()),
@@ -1412,16 +1418,55 @@ fn keep_suggestion(
 // ── the Assistant's terminal (`mcp__shaun__run`, `mcp__shaun__job`) ────────
 
 /// How long the run tool waits for a command it started before it answers
-/// "still running" (the model then asks `job`).
-const RUN_TOOL_WAIT: Duration = Duration::from_secs(120);
+/// "still running" (the model then asks `job`). `EWE_COMPANION_RUN_WAIT_MS`
+/// in a debug daemon (tests).
+fn run_tool_wait(hub: &Hub) -> Duration {
+    std::env::var("EWE_COMPANION_RUN_WAIT_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|_| hub.debug)
+        .map(Duration::from_millis)
+        .unwrap_or(Duration::from_secs(120))
+}
+
+const SECRET_COMMAND: &str =
+    "That command looks like it holds a secret (a token, a password). Leave it out.";
+
+/// A command with a token or a password in it (the output check:
+/// `redact::line` would change it).
+pub(crate) fn looks_like_it_holds_a_secret(command: &str) -> bool {
+    companion_core::redact::line(command) != command
+}
+
+/// Count a suggestion against the run's five; false when it has had them.
+fn count_suggestion(hub: &Hub, run: &str) -> bool {
+    let mut l = live(hub);
+    match l.runs.get_mut(run) {
+        Some(r) if r.suggested < core::MAX_SUGGESTIONS => {
+            r.suggested += 1;
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Add time spent waiting on the user's command to what the run's budget
+/// does not count.
+fn waited(hub: &Hub, run: &str, d: Duration) {
+    if let Some(r) = live(hub).runs.get_mut(run) {
+        r.waited_ms += d.as_millis() as i64;
+    }
+}
 
 fn home_dir() -> String {
     std::env::var("HOME").unwrap_or_else(|_| "/".into())
 }
 
-/// A folder the model named: an existing directory, `~` expanded, no `..`;
-/// else the home folder.
-fn folder_of(f: &str) -> std::path::PathBuf {
+/// The folder the model named, as it really is: `~` expanded, absolute, no
+/// `..`, an existing directory, symlinks resolved. Nothing named: the home
+/// folder. Anything else is an error back to the model, before any card:
+/// the card shows, and the command runs in, exactly this path.
+fn resolve_folder(f: &str) -> Result<std::path::PathBuf, String> {
     let home = home_dir();
     let f = f.trim();
     let p = if f.is_empty() || f == "~" {
@@ -1432,15 +1477,31 @@ fn folder_of(f: &str) -> std::path::PathBuf {
         f.to_string()
     };
     let path = std::path::PathBuf::from(&p);
-    if path.is_absolute()
-        && !path
+    if !path.is_absolute()
+        || path
             .components()
             .any(|c| matches!(c, std::path::Component::ParentDir))
-        && path.is_dir()
     {
-        path
-    } else {
-        std::path::PathBuf::from(home)
+        return Err(format!(
+            "The folder must be a full path (like ~/Projects/x or /etc), not {f:?}. Nothing was run."
+        ));
+    }
+    match std::fs::canonicalize(&path) {
+        Ok(real) if real.is_dir() => Ok(real),
+        _ => Err(format!(
+            "There is no folder {f:?} here. Nothing was run; name one that exists."
+        )),
+    }
+}
+
+/// A path as the user reads it: the home folder as `~`.
+fn tilde(p: &std::path::Path) -> String {
+    let home = home_dir();
+    let s = p.to_string_lossy().to_string();
+    match s.strip_prefix(home.trim_end_matches('/')) {
+        Some("") => "~".into(),
+        Some(rest) if rest.starts_with('/') => format!("~{rest}"),
+        _ => s,
     }
 }
 
@@ -1504,34 +1565,51 @@ pub async fn run_tool(hub: &Arc<Hub>, args: &Value) -> Value {
         return json!({"ok": false, "error": no});
     }
     let home = home_dir();
-    // a read: runs now, after a second look at its paths with symlinks
-    // resolved
-    if let Ok(stages) = companion_core::inspect::auto_allowed(&command, &home) {
-        let real_ok = companion_core::inspect::paths_in(&stages).iter().all(|p| {
+    // a read: runs now, in the sandbox (no network, a read-only root, a home
+    // with only the settings a read may name), after a second look at every
+    // file it opens where it really points. No sandbox: it is a card
+    if let Ok(read) = companion_core::inspect::auto_allowed(&command, &home) {
+        let real_ok = read.files.iter().all(|p| {
             std::fs::canonicalize(p)
-                .map(|r| companion_core::inspect::path_allowed(&r.to_string_lossy(), &home))
+                .map(|r| companion_core::inspect::real_path_allowed(p, &r.to_string_lossy(), &home))
                 // a path that does not exist reads nothing
                 .unwrap_or(true)
         });
-        if real_ok {
+        if real_ok && crate::jobs::sandbox().is_some() {
             set_step(hub, &run, "Looking at this computer".into());
-            let (code, out) =
-                crate::jobs::run_argv_stages(hub, &stages, Duration::from_secs(core::READ_WALL_S))
-                    .await;
-            hub.store().audit(&run, TOOL, "inspect", "allowed");
-            info!(run = %run, code = ?code, "assistant read");
+            let res = crate::jobs::run_read(
+                hub,
+                &read,
+                &work_dir(),
+                &home,
+                Duration::from_secs(core::READ_WALL_S),
+            )
+            .await;
             set_step(hub, &run, "Working".into());
-            let status = if code == Some(0) {
-                crate::jobs::Status::Done
-            } else {
-                crate::jobs::Status::Failed
-            };
-            return run_reply(ended_for_model(status, code, &crate::jobs::for_model(&out)));
+            if let Ok((code, out)) = res {
+                hub.store().audit(&run, TOOL, "inspect", "allowed");
+                info!(run = %run, code = ?code, "assistant read");
+                let status = if code == Some(0) {
+                    crate::jobs::Status::Done
+                } else {
+                    crate::jobs::Status::Failed
+                };
+                return run_reply(ended_for_model(status, code, &crate::jobs::for_model(&out)));
+            }
         }
     }
-    // a run that only reads: the command becomes a suggestion with Run
-    // (the model's reason is kept only when it holds nothing secret-looking)
+    // a run that only reads: the command becomes a suggestion with Run,
+    // counted in the run's five, never one with a secret in it (the model's
+    // reason is kept only when it holds nothing secret-looking)
     if !kind.may_act() {
+        if looks_like_it_holds_a_secret(&command) {
+            hub.store().audit(&run, TOOL, "command", "refused");
+            return json!({"ok": false, "error": SECRET_COMMAND});
+        }
+        if !count_suggestion(hub, &run) {
+            hub.store().audit(&run, TOOL, "command", "over-budget");
+            return json!({"ok": false, "error": "That is enough suggestions for one run."});
+        }
         let why = if crate::memory::looks_secret(&why) {
             String::new()
         } else {
@@ -1555,11 +1633,19 @@ pub async fn run_tool(hub: &Arc<Hub>, args: &Value) -> Value {
             }
         };
     }
+    // the folder, resolved before any card: the card shows, and the command
+    // runs in, exactly this path; one that is not there is the model's error
+    let place = match resolve_folder(&folder) {
+        Ok(p) => p,
+        Err(e) => {
+            hub.store().audit(&run, TOOL, "command", "refused");
+            return json!({"ok": false, "error": e});
+        }
+    };
     // a card: the exact command, where, why, the house guard's word
     let assessed = companion_core::shell::assess(&command);
     let terminal = assessed.terminal;
-    let input = json!({"command": command, "why": why,
-                       "folder": if folder.is_empty() { "~" } else { folder.as_str() }});
+    let input = json!({"command": command, "why": why, "folder": tilde(&place)});
     let d = core::describe(TOOL, &input);
     let mut actions = Vec::new();
     if !terminal {
@@ -1585,7 +1671,7 @@ pub async fn run_tool(hub: &Arc<Hub>, args: &Value) -> Value {
                 &command,
                 &cut(&why, 120),
                 owner,
-                Some(&folder_of(&folder)),
+                Some(&place),
                 Duration::from_secs(core::COMMAND_WALL_S),
                 None,
             ) {
@@ -1600,6 +1686,7 @@ pub async fn run_tool(hub: &Arc<Hub>, args: &Value) -> Value {
                 &command,
                 &cut(&why, 120),
                 owner,
+                Some(&place),
                 Duration::from_secs(core::TERMINAL_WALL_S),
             )
             .await
@@ -1624,7 +1711,11 @@ pub async fn run_tool(hub: &Arc<Hub>, args: &Value) -> Value {
         }
     };
     set_step(hub, &run, "Running a command".into());
-    let res = match crate::jobs::wait(hub, &id, RUN_TOOL_WAIT).await {
+    // waiting on the user's command is waiting, like a card: not budget
+    let t0 = Instant::now();
+    let ended = crate::jobs::wait(hub, &id, run_tool_wait(hub)).await;
+    waited(hub, &run, t0.elapsed());
+    let res = match ended {
         Some(e) => {
             let out = crate::jobs::for_owner(hub, &id, &crate::jobs::Owner::Assistant(run.clone()))
                 .map(|(_, _, o)| o)
@@ -1650,7 +1741,9 @@ pub async fn job_tool(hub: &Arc<Hub>, args: &Value) -> Value {
     if crate::jobs::for_owner(hub, id, &owner).is_none() {
         return json!({"ok": false, "error": "No such job of this run."});
     }
+    let t0 = Instant::now();
     let _ = crate::jobs::wait(hub, id, Duration::from_secs(60)).await;
+    waited(hub, &run, t0.elapsed());
     hub.store()
         .audit(&run, "mcp__shaun__job", "shaun", "allowed");
     match crate::jobs::for_owner(hub, id, &owner) {
@@ -2640,7 +2733,7 @@ mod tests {
     fn the_command_has_no_shell_and_no_files() {
         let mut s = settings(&hub());
         s.connectors.push(("Miro".into(), false));
-        let c = claude_command(&s, &"a".repeat(32));
+        let c = claude_command(&s, Kind::Task, &"a".repeat(32));
         let args: Vec<String> = c
             .as_std()
             .get_args()
@@ -2660,6 +2753,26 @@ mod tests {
         );
         let mcp: Value = serde_json::from_str(&after("--mcp-config")).unwrap();
         assert_eq!(mcp["mcpServers"]["shaun"]["args"][0], "mcp");
+        // a setup check: every connector taken away, the ones on too
+        let c = claude_command(&s, Kind::Setup, &"a".repeat(32));
+        let args: Vec<String> = c
+            .as_std()
+            .get_args()
+            .map(|a| a.to_string_lossy().to_string())
+            .collect();
+        let at = args.iter().position(|a| a == "--disallowedTools").unwrap();
+        let gone: Vec<&String> = args[at + 1..]
+            .iter()
+            .take_while(|a| a.starts_with("mcp__"))
+            .collect();
+        for k in [
+            "mcp__claude_ai_Gmail",
+            "mcp__claude_ai_Google_Calendar",
+            "mcp__claude_ai_Slack",
+            "mcp__claude_ai_Miro",
+        ] {
+            assert!(gone.iter().any(|g| *g == k), "{k}: {gone:?}");
+        }
     }
 
     #[test]

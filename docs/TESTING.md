@@ -223,7 +223,8 @@ right pages). Without `man-db` (this box), `man_page` answers from
 
 ## tests/assistant.sh
 
-Shaun's Assistant end to end (docs/ASSISTANT.md), 95 checks. The fake
+Shaun's Assistant end to end (docs/ASSISTANT.md), 116 checks (it needs a
+working `bwrap`: the reads run in it). The fake
 `claude` (tests/fakes/claude) is an Assistant run when it is given
 `--permission-prompt-tool`: it starts the real `ewe-companion mcp` its
 `--mcp-config` names and plays a script from `$FAKE_ASSISTANT_DIR`
@@ -250,13 +251,21 @@ their exact command and run nothing; `rm -rf ~`, `cat ~/.ssh/…` and
 the exact command (Allow once, Open in terminal, Deny), Deny holding, Allow
 running it with its output back; `sudo` offering Open in terminal only; Off
 stopping a running command; a forged token running nothing; the log's
-decisions. A setup check after an ewe update (the daemon restarted with a
-new `$EWE_HOME/VERSION`): the Setup part of `facts`, an idea said better with
-its action unchanged, its own command and page as ideas, no mail sent.
+decisions. The security review's probes (2026-12-13): `grep --color . .bashrc
+/etc/hostname`, `ls -R --color .`, a post-pipe `grep -ie`, Claude Code's
+credentials and a shell history (canaries in the scratch home that must
+never reach the model or the log), a token in a command, `df -h /` and
+`/proc/mounts` as reads, five suggestions a run, a missing or relative
+folder (an error, no card) and a real one shown and used, a run's end
+handing its command to the user (`EWE_COMPANION_RUN_WAIT_MS=1500`). A setup
+check after an ewe update (the daemon restarted with a new
+`$EWE_HOME/VERSION`): the Setup part of `facts`, an idea said better with its
+action unchanged and marked, its own command and page as ideas, no mail read
+or sent, every connector taken away, and no setup run at 90 % of the plan.
 
 ## tests/advisor.sh
 
-"What you can do" and watched commands, 68 checks, against fakes only
+"What you can do" and watched commands, 72 checks, against fakes only
 (`ewe-game`, `ewe-power`, `ewe-conf`, `hyprctl`, `fwupdmgr`, `notify-send`,
 `ewe-safe`; presence shims for Steam, MangoHud and ewe Sync; a fake /sys,
 /proc and /usr/lib/modules through `$EWE_COMPANION_ROOT`; `$EWE_HOME/VERSION`)
