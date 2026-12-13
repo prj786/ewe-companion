@@ -425,8 +425,12 @@ there is no daemon.
 | `jobs` | — | (0.5) `ok`, `jobs` (as `state.jobs`) |
 | `job` | `act` (`stop` · `dismiss`), `id` | (0.5) `ok`, `text`, `jobs`. `ewe-companion job stop <id>` |
 
-`ewe-companion mcp --token <t>` is not a verb: it is the MCP server (stdio
-JSON-RPC: `initialize`, `tools/list`, `tools/call`, `ping`) a run of the
-Assistant starts, with the tools `approve`, `facts` and `suggest`, and since
-0.5 `run` and `job`, each one of the verbs above. With no daemon, `approve`
-answers deny and `run` runs nothing.
+`ewe-companion mcp --token-file <path>` is not a verb: it is the MCP
+server (stdio JSON-RPC: `initialize`, `tools/list`, `tools/call`, `ping`) a
+run of the Assistant starts, with the tools `approve`, `facts` and
+`suggest`, and since 0.5 `run` and `job`, each one of the verbs above. With
+no daemon, `approve` answers deny and `run` runs nothing. The run's token
+comes from that file (0600, in `$XDG_RUNTIME_DIR/ewe-companion/runs/`,
+written by the daemon and removed at the run's end), so it is on no command
+line; Claude Code's `--mcp-config` is a file there too. `--token <t>` (the
+token itself) still works, for a test by hand.

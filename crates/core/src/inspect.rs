@@ -1,6 +1,6 @@
 //! What Shaun's Assistant may run without asking: read-only inspection
 //! commands from an allowlist (docs/ASSISTANT.md, "The Assistant's
-//! terminal").
+//! terminal"), and what it may never run at all.
 //!
 //! The Assistant's `mcp__shaun__run` comes here first (after
 //! `shell::assess`, whose Refused list stays refused). [`read_only`] says
@@ -17,15 +17,21 @@
 //!   the rest of its cluster or the next word, and the parse says which
 //!   words were values.
 //! - **every file operand is checked** ([`Read::files`]): absolute, under
-//!   `/proc` (the machine's files, never a process's), `/sys`, `/etc`
-//!   (never shadow, sudoers, keys, VPN or Wi-Fi secrets) or a short list of
-//!   the user's settings folders; a relative one is refused. The daemon
-//!   checks them again after symlinks, runs the read in an empty private
-//!   folder, and inside a bubblewrap sandbox with no network, a read-only
-//!   root and a home that holds only those folders (`daemon/jobs.rs`).
+//!   `/proc` (the machine's files, never a process's), `/sys`, a short list
+//!   of `/etc`'s files and folders, or a short list of the user's settings
+//!   folders ([`CONFIG_OK`]); a relative one is refused. The daemon checks
+//!   them again after symlinks and runs the read inside a bubblewrap sandbox
+//!   with no network, no `/run` (no bus, no Hyprland, no resolver, none of
+//!   Shaun's files), its own `/dev` and process ids, a read-only root and a
+//!   home that holds only those folders (`daemon/jobs.rs`).
 //! - **a program from the allowlist, with its own argument rules**, each one
 //!   read in its source to be a pure read that starts nothing and reaches no
-//!   other computer; ewe's own tools as exact (tool, arguments) pairs.
+//!   other computer; ewe's own tools as exact (tool, arguments) pairs. A
+//!   program that needs a service gets that one socket back
+//!   ([`Profile`]), and its argv is rebuilt from what was parsed where the
+//!   service could do more than read (systemctl, hyprctl). Nothing that
+//!   prints other processes' command lines (`systemctl status`, `loginctl`,
+//!   `ps`): they carry tokens.
 //! - **a pipe only into a filter that reads stdin**: `grep` (a pattern, no
 //!   file), `head`, `tail`, `wc`, `sort`, `uniq`, `cut`, `tr`, `column`.
 //! - **nothing that reaches the network**: [`network_capable`] names what
@@ -33,6 +39,11 @@
 //!
 //! Everything else is not refused here: it is a card with the exact
 //! command (or, in a run that only reads, a suggestion row with Run).
+//! [`assistant_refuses_in`] is the exception: keys, histories, credentials,
+//! Shaun's own switches and other agents are refused outright, judged as a
+//! shell would read the command (quotes, backslashes, `~`, `$HOME`; a glob
+//! or an expansion that could become one of them), again where its paths
+//! really point (the daemon follows symlinks), and as written.
 
 /// The words of each pipeline stage, ready to run as argv.
 pub type Stages = Vec<Vec<String>>;
@@ -44,14 +55,46 @@ pub struct Read {
     /// the words the programs open as files (absolute, `~` expanded): the
     /// daemon checks each one again where it really points
     pub files: Vec<String>,
+    /// what the first program needs besides files; the filters after a pipe
+    /// always get the plain sandbox
+    pub profile: Profile,
+}
+
+/// What a read needs from the desktop besides files. The sandbox
+/// (`daemon/jobs.rs`) hides all of `/run` (the buses, Hyprland's and
+/// Shaun's sockets, the resolver) and gives back exactly this, nothing
+/// else, and only to the first program of the read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Profile {
+    /// files only: no `/run`, no bus, no socket, its own process ids
+    #[default]
+    Plain,
+    /// udev's database, `/run/udev/data` (lsblk's labels and file systems)
+    Udev,
+    /// the journal's volatile files, `/run/log/journal` (journalctl,
+    /// coredumpctl)
+    Journal,
+    /// the system bus's socket (systemctl, nmcli, powerprofilesctl)
+    SystemBus,
+    /// the system bus and `/run/ewe-power` (ewe-power status)
+    EwePower,
+    /// the user's service manager (`$XDG_RUNTIME_DIR/systemd/private`) and
+    /// the computer's process ids: the manager refuses a caller in another
+    /// pid namespace. The argv is rebuilt from the parsed verb, unit and
+    /// properties, never the words given.
+    UserManager,
+    /// this Hyprland's socket folder; the argv is rebuilt: `hyprctl -j
+    /// <read>`
+    Hyprland,
+    /// game mode's state file, `$XDG_RUNTIME_DIR/ewe/game.json` (ewe-game
+    /// status)
+    EweGame,
 }
 
 /// The most stages a read may pipe through.
 pub const MAX_STAGES: usize = 3;
 /// The most lines `journalctl -n` may ask for.
 pub const MAX_JOURNAL: u64 = 1000;
-/// The most lines `systemctl status -n` may show.
-pub const MAX_STATUS_LINES: u64 = 50;
 
 /// Split a command into stages of words, the way a shell would for the
 /// plain cases, refusing every case where a shell would do more.
@@ -155,6 +198,7 @@ pub fn split(cmd: &str, home: &str) -> Result<Stages, String> {
 
 /// Top-level `/proc` entries about the machine. Never `/proc/<pid>` or
 /// `/proc/self`: a process's environment and command line carry tokens.
+/// Not `mounts` or `net` either: in the sandbox they are the sandbox's own.
 const PROC_OK: &[&str] = &[
     "cpuinfo",
     "meminfo",
@@ -162,7 +206,6 @@ const PROC_OK: &[&str] = &[
     "uptime",
     "version",
     "swaps",
-    "mounts",
     "partitions",
     "modules",
     "filesystems",
@@ -178,7 +221,6 @@ const PROC_OK: &[&str] = &[
     "buddyinfo",
     "pressure",
     "sys",
-    "net",
     "asound",
     "driver",
     "acpi",
@@ -187,24 +229,21 @@ const PROC_OK: &[&str] = &[
 ];
 
 /// The user's settings that hold no secret, under `~/.config`: what a read
-/// may name, and all the sandbox's home holds besides ewe's own.
+/// may name, and all the sandbox's home holds besides ewe's own. Each one is
+/// here because a setup question needs it (2026-12-14: kitty's
+/// remote-control password, environment.d's variables, GTK's bookmarks,
+/// mpv's and the shell's options can hold secrets or names, so they went):
+/// the desktop's own config, fonts, sound, game tools, default apps,
+/// portals.
 pub const CONFIG_OK: &[&str] = &[
     "hypr",
-    "kitty",
-    "quickshell",
     "fontconfig",
-    "gtk-3.0",
-    "gtk-4.0",
-    "environment.d",
     "pipewire",
     "wireplumber",
     "MangoHud",
-    "mimeapps.list",
-    "user-dirs.dirs",
     "gamemode.ini",
+    "mimeapps.list",
     "xdg-desktop-portal",
-    "fastfetch",
-    "mpv",
 ];
 
 /// What else the sandbox's home holds, read-only, for ewe's own tools to
@@ -212,6 +251,22 @@ pub const CONFIG_OK: &[&str] = &[
 /// git-clone ewe). A read may not name these (ewe.conf as a whole never goes
 /// to a model, C3); the tools may open them.
 pub const SANDBOX_TOOL_DIRS: &[&str] = &[".config/ewe", ".local/bin", ".local/share/ewe"];
+
+/// Files right under `/etc` a read may name: the system's own settings,
+/// none of them a secret's place.
+const ETC_FILES: &[&str] = &[
+    "os-release",
+    "hostname",
+    "locale.conf",
+    "locale.gen",
+    "vconsole.conf",
+    "mkinitcpio.conf",
+    "pacman.conf",
+    "fstab",
+];
+
+/// Folders under `/etc` whose files a read may name.
+const ETC_DIRS: &[&str] = &["modprobe.d", "modules-load.d", "sysctl.d", "mkinitcpio.d"];
 
 /// Path parts that are never read, wherever they are.
 const NEVER: &[&str] = &[
@@ -318,7 +373,14 @@ pub fn path_allowed(path: &str, home: &str) -> bool {
         ["proc", entry, ..] => PROC_OK.contains(entry),
         ["proc"] => false,
         ["sys", ..] => true,
-        ["etc", ..] => true,
+        ["etc", f] => ETC_FILES.contains(f) || ETC_DIRS.contains(f),
+        ["etc", "pacman.d", "mirrorlist"]
+        | ["etc", "default", "grub"]
+        | ["etc", "kernel", "cmdline"] => true,
+        ["etc", d, ..] if ETC_DIRS.contains(d) => true,
+        ["etc", "X11", "xorg.conf.d", ..] | ["etc", "udev", "rules.d", ..] => true,
+        ["etc", "systemd", f] => f.ends_with(".conf") || f.ends_with(".conf.d"),
+        ["etc", "systemd", d, ..] => d.ends_with(".conf.d"),
         ["usr", "lib", "os-release"] | ["usr", "share", "ewe", "VERSION"] => true,
         ["usr", "lib", "modules", ..] => true,
         rest if !home_ps.is_empty() && rest.starts_with(&home_ps) => match &rest[home_ps.len()..] {
@@ -344,10 +406,10 @@ pub fn real_path_allowed(asked: &str, real: &str, home: &str) -> bool {
     path_allowed(real, home)
 }
 
-/// Mount points `df` and `findmnt` may name.
-fn mount_point(p: &str, home: &str) -> bool {
-    ["/", "/home", "/boot", "/efi", "/var", "/tmp", "/usr"].contains(&p)
-        || p.trim_end_matches('/') == home.trim_end_matches('/')
+/// Mount points `df` may name: those the sandbox does not replace (never
+/// /home or /tmp, which are its own there).
+fn mount_point(p: &str) -> bool {
+    ["/", "/boot", "/efi", "/var", "/usr"].contains(&p)
 }
 
 // ── the programs ────────────────────────────────────────────────────────────
@@ -361,10 +423,8 @@ enum Pos {
     Paths { min: usize },
     /// plain names: a unit, a package, a device (no `/`)
     Names,
-    /// mount points (df, findmnt)
+    /// mount points (df)
     Mounts,
-    /// block devices under /dev
-    Devices,
     /// a pattern, then files (grep), unless `-e` gave the pattern
     PatternPaths,
     /// one pattern and no file (grep in a pipe), unless `-e` gave it
@@ -404,8 +464,11 @@ const fn spec(
     }
 }
 
-/// The first program of a read. Each one was read for what its flags do:
-/// a pure read that starts nothing and reaches no other computer.
+/// The first program of a read, when it needs nothing but files (it runs in
+/// the plain sandbox: no /run, no bus, no network). Each one was read for
+/// what its flags do: a pure read that starts nothing and reaches no other
+/// computer, and that tells the truth from inside the sandbox (no mount
+/// tables or network interfaces, which the sandbox replaces with its own).
 fn first_spec(prog: &str) -> Option<Spec> {
     Some(match prog {
         "cat" => spec("AbeEnstTuv", &[], &[], Pos::Paths { min: 1 }),
@@ -473,34 +536,27 @@ fn first_spec(prog: &str) -> Option<Spec> {
             Pos::Paths { min: 1 },
         ),
         "file" => spec("bLiz", &[], &[], Pos::Paths { min: 1 }),
+        // a mount point the sandbox does not replace (never /home or /tmp)
         "df" => spec(
             "hHTlaiPk",
             &[
                 "--human-readable",
                 "--si",
-                "--total",
-                "--local",
                 "--print-type",
                 "--inodes",
                 "--output",
             ],
-            &["-t", "--type", "-x", "--exclude-type", "--output"],
+            &["--output"],
             Pos::Mounts,
         ),
+        // the disks, from /sys and udev's own data (no device node opened)
         "lsblk" => spec(
             "afmpbdnrlJOtSzD",
             &[
                 "--fs", "--json", "--all", "--bytes", "--list", "--paths", "--nodeps",
             ],
             &["-o", "--output", "-e", "-x", "--sort"],
-            Pos::Devices,
-        ),
-        // no -p: that is --poll, which never ends
-        "findmnt" => spec(
-            "lnrJDAMRUfkbveu",
-            &["--json", "--list", "--real", "--df"],
-            &["-o", "--output", "-t", "--types", "-S", "--source"],
-            Pos::Mounts,
+            Pos::None,
         ),
         // no -s / -c: they repeat for ever
         "free" => spec(
@@ -513,7 +569,7 @@ fn first_spec(prog: &str) -> Option<Spec> {
         ),
         "uname" => spec("asnrvmpio", &["--all"], &[], Pos::None),
         "uptime" => spec("ps", &["--pretty", "--since"], &[], Pos::None),
-        "whoami" | "nproc" | "lsmod" | "vainfo" | "groups" => spec("", &[], &[], Pos::None),
+        "whoami" | "nproc" | "lsmod" | "groups" => spec("", &[], &[], Pos::None),
         "id" => spec("unGgr", &[], &[], Pos::Names),
         // no flags: -f, -d and -i ask DNS
         "hostname" => spec("", &[], &[], Pos::None),
@@ -540,76 +596,11 @@ fn first_spec(prog: &str) -> Option<Spec> {
             Pos::None,
         ),
         "efibootmgr" => spec("v", &["--verbose"], &[], Pos::None),
-        "glxinfo" => spec("Bl", &[], &[], Pos::None),
-        // never --json / --html: they write a file
-        "vulkaninfo" => spec("", &["--summary"], &[], Pos::None),
-        "powerprofilesctl" => spec("", &[], &[], Pos::OptSub(&["get", "list"])),
-        // never -m: it never ends
-        "upower" => spec(
-            "ed",
-            &["--enumerate", "--dump"],
-            &["-i", "--show-info"],
-            Pos::None,
-        ),
-        "wpctl" => spec("", &[], &[], Pos::Sub(&["status", "inspect", "get-volume"])),
-        "pactl" => spec(
-            "",
-            &[],
-            &["-f", "--format"],
-            Pos::Sub(&[
-                "info",
-                "list",
-                "get-default-sink",
-                "get-default-source",
-                "get-sink-volume",
-                "get-sink-mute",
-                "get-source-volume",
-                "get-source-mute",
-            ]),
-        ),
         "brightnessctl" => spec(
             "lm",
             &["--list", "--machine-readable"],
             &["-d", "--device", "-c", "--class"],
             Pos::OptSub(&["get", "info", "max"]),
-        ),
-        "bluetoothctl" => spec(
-            "",
-            &[],
-            &[],
-            Pos::Sub(&["show", "devices", "info", "list", "paired-devices"]),
-        ),
-        "timedatectl" => spec(
-            "",
-            &["--no-pager"],
-            &[],
-            Pos::OptSub(&["status", "show", "list-timezones"]),
-        ),
-        "localectl" => spec(
-            "",
-            &["--no-pager"],
-            &[],
-            Pos::OptSub(&[
-                "status",
-                "list-locales",
-                "list-keymaps",
-                "list-x11-keymap-layouts",
-            ]),
-        ),
-        "hostnamectl" => spec("", &[], &["--json"], Pos::OptSub(&["status"])),
-        // never session-status / user-status: they list every process's
-        // command line
-        "loginctl" => spec(
-            "",
-            &["--no-pager", "--no-legend"],
-            &["-p", "--property"],
-            Pos::Sub(&[
-                "list-sessions",
-                "list-users",
-                "list-seats",
-                "show-session",
-                "show-user",
-            ]),
         ),
         // list only: info prints a crashed program's command line
         "coredumpctl" => spec(
@@ -617,19 +608,6 @@ fn first_spec(prog: &str) -> Option<Spec> {
             &["--no-pager", "--reverse", "--no-legend"],
             &["-n", "--since", "--until", "-S", "-U"],
             Pos::Sub(&["list"]),
-        ),
-        // never dns / domain with values: those set them
-        "resolvectl" => spec(
-            "",
-            &["--no-pager"],
-            &[],
-            Pos::Sub(&["status", "statistics"]),
-        ),
-        "flatpak" => spec(
-            "",
-            &["--app", "--runtime", "--user", "--system"],
-            &["--columns"],
-            Pos::Sub(&["list", "info"]),
         ),
         _ => return None,
     })
@@ -801,7 +779,7 @@ fn check_pos(prog: &str, p: &Parsed, pos_rule: Pos, home: &str) -> Result<Vec<St
             Ok(w.to_string())
         } else {
             Err(format!(
-                "`{w}` is not a place the assistant may read without asking (only /proc, /sys, /etc and a few of your settings folders, named in full)."
+                "`{w}` is not a place the assistant may read without asking (only /proc, /sys, some of /etc and a few of your settings folders, named in full)."
             ))
         }
     };
@@ -823,22 +801,12 @@ fn check_pos(prog: &str, p: &Parsed, pos_rule: Pos, home: &str) -> Result<Vec<St
             }
         }
         Pos::Mounts => {
-            if pos.iter().all(|w| mount_point(w, home)) {
+            if pos.iter().all(|w| mount_point(w)) {
                 Ok(vec![])
             } else {
                 Err(format!(
-                    "`{prog}` may name only a mount point like / or /home."
+                    "`{prog}` may name only a mount point like / or /boot."
                 ))
-            }
-        }
-        Pos::Devices => {
-            if pos
-                .iter()
-                .all(|w| w.starts_with("/dev/") && parts(w).is_some_and(|p| p.len() == 2))
-            {
-                Ok(vec![])
-            } else {
-                Err(format!("`{prog}` may name only a disk under /dev."))
             }
         }
         Pos::PatternPaths => {
@@ -967,23 +935,65 @@ const SHOW_PROPS: &[&str] = &[
     "Names",
 ];
 
+/// systemctl's lists: unit names and states, never a process tree.
 const SYSTEMCTL_LISTS: &[&str] = &[
     "list-units",
     "list-unit-files",
     "list-timers",
     "list-sockets",
     "list-jobs",
+    "list-dependencies",
     "is-system-running",
     "get-default",
 ];
 
-/// `systemctl`: lists and states. `status` with one unit and a bound
-/// (never `-l`: other programs' command lines in full), `show` with one unit
-/// and properties from [`SHOW_PROPS`] (never `Environment=`), never `cat`
-/// or `show-environment`.
-fn systemctl(args: &[String]) -> Result<(), String> {
+/// One stage, judged: the files it opens, what it needs, and, when it
+/// talks to a service, the argv the daemon runs instead of the words it was
+/// given (built here from what was parsed).
+struct Stage {
+    files: Vec<String>,
+    rebuilt: Option<Vec<String>>,
+    profile: Profile,
+}
+
+impl Stage {
+    fn files(files: Vec<String>) -> Stage {
+        Stage {
+            files,
+            rebuilt: None,
+            profile: Profile::Plain,
+        }
+    }
+
+    fn needs(profile: Profile) -> Stage {
+        Stage {
+            files: vec![],
+            rebuilt: None,
+            profile,
+        }
+    }
+
+    fn rebuilt(argv: Vec<String>, profile: Profile) -> Stage {
+        Stage {
+            files: vec![],
+            rebuilt: Some(argv),
+            profile,
+        }
+    }
+}
+
+fn owned(v: &[&str]) -> Vec<String> {
+    v.iter().map(|s| s.to_string()).collect()
+}
+
+/// `systemctl`: its lists, `is-…`, and `show <one unit> -p <state
+/// properties>`. Never `status` (it prints the unit's processes with their
+/// whole command lines, a run's token among them, whatever the width),
+/// `cat` or `show-environment`. The argv that runs is rebuilt from what was
+/// parsed.
+fn systemctl(args: &[String]) -> Result<Stage, String> {
     let s = spec(
-        "aq",
+        "a",
         &[
             "--user",
             "--system",
@@ -992,22 +1002,14 @@ fn systemctl(args: &[String]) -> Result<(), String> {
             "--all",
             "--no-legend",
             "--plain",
-            "--quiet",
         ],
-        &[
-            "-n",
-            "--lines",
-            "-t",
-            "--type",
-            "--state",
-            "-p",
-            "--property",
-        ],
+        &["-t", "--type", "--state", "-p", "--property"],
         Pos::None,
     );
     let p = by_spec("systemctl", args, &s)?;
+    let user = args.iter().any(|a| a == "--user");
     let (verb, units) = match p.pos.split_first() {
-        None => return Ok(()), // `systemctl` alone lists the units
+        None => ("list-units", &[][..]),
         Some((v, rest)) => (*v, rest),
     };
     if !units.iter().all(|u| plain_name(u)) {
@@ -1019,56 +1021,89 @@ fn systemctl(args: &[String]) -> Result<(), String> {
         .filter(|(f, _)| f == "-p" || f == "--property")
         .flat_map(|(_, v)| v.split(','))
         .collect();
-    let lines: Option<u64> = p
-        .values
-        .iter()
-        .find(|(f, _)| f == "-n" || f == "--lines")
-        .and_then(|(_, v)| v.parse().ok());
+    let mut argv = owned(&["systemctl"]);
+    if user {
+        argv.push("--user".into());
+    }
+    argv.push("--no-pager".into());
+    let profile = if user {
+        Profile::UserManager
+    } else {
+        Profile::SystemBus
+    };
     match verb {
-        v if SYSTEMCTL_LISTS.contains(&v) && props.is_empty() => Ok(()),
-        "is-active" | "is-enabled" | "is-failed" | "list-dependencies"
-            if !units.is_empty() && props.is_empty() =>
-        {
-            Ok(())
+        v if SYSTEMCTL_LISTS.contains(&v) && props.is_empty() => {
+            for f in ["--failed", "--all", "--no-legend", "--plain"] {
+                if args.iter().any(|a| a == f) {
+                    argv.push(f.into());
+                }
+            }
+            if args.iter().any(|a| a == "-a") && !argv.iter().any(|a| a == "--all") {
+                argv.push("--all".into());
+            }
+            for (f, v) in &p.values {
+                let name = match f.as_str() {
+                    "-t" | "--type" => "--type",
+                    "--state" => "--state",
+                    _ => continue,
+                };
+                if !plain_name(v) {
+                    return Err("systemctl: a plain type or state, please.".into());
+                }
+                argv.push(format!("{name}={v}"));
+            }
+            argv.push(v.into());
+            argv.extend(units.iter().map(|u| u.to_string()));
+            Ok(Stage::rebuilt(argv, profile))
         }
-        "status" if units.len() == 1 && props.is_empty() => match lines {
-            Some(n) if n <= MAX_STATUS_LINES => Ok(()),
-            _ => Err(format!(
-                "systemctl status needs one unit and a bound: -n with at most {MAX_STATUS_LINES} lines."
-            )),
-        },
+        "is-active" | "is-enabled" | "is-failed" if !units.is_empty() && props.is_empty() => {
+            argv.push(verb.into());
+            argv.extend(units.iter().map(|u| u.to_string()));
+            Ok(Stage::rebuilt(argv, profile))
+        }
         "show"
             if units.len() == 1
                 && !props.is_empty()
                 && props.iter().all(|x| SHOW_PROPS.contains(x)) =>
         {
-            Ok(())
+            argv.extend([
+                "show".to_string(),
+                units[0].to_string(),
+                "-p".into(),
+                props.join(","),
+            ]);
+            Ok(Stage::rebuilt(argv, profile))
         }
         "show" => Err(format!(
             "systemctl show needs one unit and -p with some of: {}.",
             SHOW_PROPS.join(", ")
         )),
+        "status" => Err(
+            "`systemctl status` prints every process's command line, so it asks first. Reads: `systemctl is-active <unit>`, `systemctl show <unit> -p ActiveState,SubState,Result`, `journalctl -u <unit> -n 50`."
+                .into(),
+        ),
         v => Err(format!("`systemctl {v}` is not a read here.")),
     }
 }
 
-/// `journalctl`: bounded (`-n` ≤ 1000), never followed, and only the short
-/// formats (`-o verbose`/`json` carry `_CMDLINE=` and environments).
-fn journalctl(args: &[String]) -> Result<(), String> {
+/// `journalctl`: one unit's messages (`-u`, `--user-unit`) or the kernel's
+/// (`-k`), bounded (`-n` ≤ 1000), never followed, and only the short
+/// formats (`-o verbose`/`json` carry `_CMDLINE=` and environments). Never
+/// the whole journal: other programs log their command lines.
+fn journalctl(args: &[String]) -> Result<Stage, String> {
     let s = spec(
-        "bkqrxe",
+        "bkqrx",
         &[
             "--user",
             "--system",
             "--no-pager",
             "--reverse",
-            "--dmesg",
             "--quiet",
             "--no-hostname",
             "--utc",
             "--boot",
             "--catalog",
-            "--list-boots",
+            "--dmesg",
         ],
         &[
             "-n",
@@ -1078,10 +1113,6 @@ fn journalctl(args: &[String]) -> Result<(), String> {
             "--user-unit",
             "-p",
             "--priority",
-            "-t",
-            "--identifier",
-            "-T",
-            "--exclude-identifier",
             "-g",
             "--grep",
             "-S",
@@ -1090,19 +1121,34 @@ fn journalctl(args: &[String]) -> Result<(), String> {
             "--until",
             "-o",
             "--output",
-            "--facility",
             "--boot",
         ],
         Pos::None,
     );
     let p = by_spec("journalctl", args, &s)?;
-    // FIELD=value matches only
-    if !p.pos.iter().all(|w| {
-        w.split_once('=').is_some_and(|(k, _)| {
-            !k.is_empty() && k.chars().all(|c| c.is_ascii_uppercase() || c == '_')
-        })
-    }) {
-        return Err("journalctl takes FIELD=value matches only.".into());
+    if !p.pos.is_empty() {
+        return Err("journalctl takes a unit with -u here, not matches.".into());
+    }
+    let unit_flag = |f: &str| matches!(f, "-u" | "--unit" | "--user-unit");
+    // -k alone or in a cluster of flags that take no value (-bk, -kr)
+    let kernel = args.iter().any(|a| {
+        a == "--dmesg"
+            || (a.starts_with('-')
+                && !a.starts_with("--")
+                && a[1..].chars().all(|c| "bkqrx".contains(c))
+                && a.contains('k'))
+    });
+    let units: Vec<&str> = p
+        .values
+        .iter()
+        .filter(|(f, _)| unit_flag(f))
+        .map(|(_, v)| *v)
+        .collect();
+    if (units.is_empty() && !kernel) || !units.iter().all(|u| plain_name(u)) {
+        return Err(
+            "journalctl reads one unit's messages here: -u <unit> -n <lines> (or -k for the kernel's)."
+                .into(),
+        );
     }
     const FORMATS: &[&str] = &[
         "short",
@@ -1125,16 +1171,13 @@ fn journalctl(args: &[String]) -> Result<(), String> {
             "journalctl -o {f} carries more than the messages: use short or cat."
         ));
     }
-    if args.iter().any(|a| a == "--list-boots") {
-        return Ok(());
-    }
     let n: Option<u64> = p
         .values
         .iter()
         .rfind(|(f, _)| f == "-n" || f == "--lines")
         .and_then(|(_, v)| v.parse().ok());
     match n {
-        Some(n) if (1..=MAX_JOURNAL).contains(&n) => Ok(()),
+        Some(n) if (1..=MAX_JOURNAL).contains(&n) => Ok(Stage::needs(Profile::Journal)),
         _ => Err(format!(
             "journalctl needs a bound: -n with at most {MAX_JOURNAL} lines."
         )),
@@ -1151,7 +1194,6 @@ const HYPRCTL_READS: &[&str] = &[
     "layers",
     "version",
     "binds",
-    "getoption",
     "cursorpos",
     "animations",
     "instances",
@@ -1160,10 +1202,11 @@ const HYPRCTL_READS: &[&str] = &[
     "decorations",
     "layouts",
     "configerrors",
-    "rollinglog",
 ];
 
-fn hyprctl(args: &[String]) -> Result<(), String> {
+/// `hyprctl -j <read>`: rebuilt from the list, so no word of the model's
+/// reaches Hyprland's socket but a read's name.
+fn hyprctl(args: &[String]) -> Result<Stage, String> {
     if !args.iter().any(|a| a == "-j") {
         return Err("hyprctl reads here are -j (JSON).".into());
     }
@@ -1172,58 +1215,27 @@ fn hyprctl(args: &[String]) -> Result<(), String> {
         .map(String::as_str)
         .filter(|a| *a != "-j")
         .collect();
-    match pos.as_slice() {
-        [r] if HYPRCTL_READS.contains(r) && *r != "getoption" => Ok(()),
+    let argv = match pos.as_slice() {
+        [r] if HYPRCTL_READS.contains(r) => owned(&["hyprctl", "-j", r]),
         ["getoption", name]
-            if name
-                .chars()
-                .all(|c| c.is_alphanumeric() || ":_.-".contains(c)) =>
+            if !name.is_empty()
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || ":_.-".contains(c)) =>
         {
-            Ok(())
+            owned(&["hyprctl", "-j", "getoption", name])
         }
-        _ => Err("Only hyprctl's reads (monitors, clients, devices, getoption …) with -j.".into()),
-    }
-}
-
-const IP_FLAGS: &[&str] = &[
-    "-j", "-json", "-br", "-brief", "-4", "-6", "-s", "-stats", "-d", "-details", "-p", "-pretty",
-];
-const IP_OBJECTS: &[&str] = &[
-    "addr", "address", "a", "link", "l", "route", "r", "neigh", "n", "rule",
-];
-const IP_WRITES: &[&str] = &[
-    "add", "del", "delete", "set", "change", "replace", "flush", "append", "prepend", "exec",
-    "save", "restore", "monitor", "get", "netns", "vrf",
-];
-
-fn ip(args: &[String]) -> Result<(), String> {
-    let mut rest = args
-        .iter()
-        .map(String::as_str)
-        .skip_while(|a| IP_FLAGS.contains(a));
-    let Some(obj) = rest.next() else {
-        return Err("ip needs what to show (addr, link, route).".into());
+        _ => {
+            return Err(
+                "Only hyprctl's reads (monitors, clients, devices, getoption …) with -j.".into(),
+            );
+        }
     };
-    if !IP_OBJECTS.contains(&obj) {
-        return Err(format!("`ip {obj}` is not on the read-only list."));
-    }
-    let rest: Vec<&str> = rest.collect();
-    if let Some(first) = rest.first()
-        && !["show", "list", "ls", "dev"].contains(first)
-    {
-        return Err(format!("`ip {obj} {first}` is not a read."));
-    }
-    if rest
-        .iter()
-        .any(|w| IP_WRITES.contains(w) || w.starts_with('-') || !plain_name(w))
-    {
-        return Err("Only `ip … show` reads.".into());
-    }
-    Ok(())
+    Ok(Stage::rebuilt(argv, Profile::Hyprland))
 }
 
 /// `nmcli` reads, never `--show-secrets`, never a scan.
-fn nmcli(args: &[String]) -> Result<(), String> {
+fn nmcli(args: &[String]) -> Result<Stage, String> {
     let s = spec(
         "t",
         &["--terse", "--pretty"],
@@ -1252,49 +1264,49 @@ fn nmcli(args: &[String]) -> Result<(), String> {
         _ => false,
     };
     if ok {
-        Ok(())
+        Ok(Stage::needs(Profile::SystemBus))
     } else {
         Err("Only nmcli's reads (general, device, connection show, radio) here, never secrets or a scan.".into())
     }
 }
 
-/// ewe's own tools: exact (tool, arguments) pairs, each read in its source
-/// to be a pure read. Nothing by prefix: `ewe-setup` ignores its arguments
-/// and redeploys, `ewe-cloud status` signs in, apps open windows.
-fn ewe_tool(prog: &str, args: &[String]) -> Result<(), String> {
+/// The ewe.conf keys a read may ask for, one by one: what the setup ideas
+/// look at. Never a section (`desktop.game` is ewe.conf in pieces, C3).
+pub const EWE_CONF_KEYS: &[&str] = &[
+    "desktop.game.level",
+    "desktop.game.auto",
+    "desktop.game.close_apps",
+    "desktop.game.fullscreen",
+    "desktop.game.fps_cap",
+    "system.power.limits",
+    "sync.enabled",
+];
+
+/// ewe's own tools and the desktop's few service reads: exact (tool,
+/// arguments) pairs, each read in its source. Nothing by prefix:
+/// `ewe-setup` ignores its arguments and redeploys, `ewe-cloud status`
+/// signs in, apps open windows; `ewe-bt status` names devices (names stay
+/// local).
+fn exact(prog: &str, args: &[String]) -> Result<Stage, String> {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
-    let ok = match (prog, a.as_slice()) {
-        ("ewe-game" | "ewe-power" | "ewe-bt", ["status"]) => true,
-        ("ewe-conf", ["path"]) => true,
-        ("ewe-conf", ["get", key]) => {
-            !key.is_empty()
-                && key
-                    .chars()
-                    .all(|c| c.is_alphanumeric() || "._-\"".contains(c))
-        }
-        _ => false,
-    };
-    if ok {
-        Ok(())
-    } else {
-        Err(format!(
-            "`{prog} {}` is not on the read-only list (ewe-game status, ewe-power status, ewe-bt status, ewe-conf get <key>).",
-            a.join(" ")
-        ))
+    match (prog, a.as_slice()) {
+        ("ewe-game", ["status"]) => Ok(Stage::needs(Profile::EweGame)),
+        ("ewe-power", ["status"]) => Ok(Stage::needs(Profile::EwePower)),
+        ("powerprofilesctl", ["get"]) => Ok(Stage::needs(Profile::SystemBus)),
+        ("ewe-conf", ["get", key]) if EWE_CONF_KEYS.contains(key) => Ok(Stage::rebuilt(
+            owned(&["ewe-conf", "get", key]),
+            Profile::Plain,
+        )),
+        _ => Err(format!(
+            "`{prog} {}` is not on the read-only list (ewe-game status, ewe-power status, powerprofilesctl get, ewe-conf get <one of: {}>).",
+            a.join(" "),
+            EWE_CONF_KEYS.join(", ")
+        )),
     }
 }
 
-/// `gamemoded -s` only: with nothing else it starts the daemon.
-fn gamemoded(args: &[String]) -> Result<(), String> {
-    match args {
-        [a] if a == "-s" || a == "--status" => Ok(()),
-        _ => Err("Only `gamemoded -s` reads.".into()),
-    }
-}
-
-/// One stage: the first program, or a filter after a pipe. The files it
-/// opens are returned.
-fn stage(words: &[String], first: bool, home: &str) -> Result<Vec<String>, String> {
+/// One stage: the first program, or a filter after a pipe.
+fn stage(words: &[String], first: bool, home: &str) -> Result<Stage, String> {
     let (prog, args) = words.split_first().ok_or("An empty command.")?;
     if prog.contains('/') {
         return Err("Name the program, not its path.".into());
@@ -1304,35 +1316,54 @@ fn stage(words: &[String], first: bool, home: &str) -> Result<Vec<String>, Strin
             format!("A pipe may lead only into a filter (grep, head, wc …), not `{prog}`.")
         })?;
         let p = by_spec(prog, args, &s)?;
-        return check_pos(prog, &p, s.pos, home);
+        return check_pos(prog, &p, s.pos, home).map(Stage::files);
     }
-    let none = |r: Result<(), String>| r.map(|_| Vec::new());
     match prog.as_str() {
-        "pacman" => none(pacman(args)),
-        "systemctl" => none(systemctl(args)),
-        "journalctl" => none(journalctl(args)),
-        "hyprctl" => none(hyprctl(args)),
-        "ip" => none(ip(args)),
-        "nmcli" => none(nmcli(args)),
-        "gamemoded" => none(gamemoded(args)),
-        p if p.starts_with("ewe-") => none(ewe_tool(p, args)),
+        "pacman" => pacman(args).map(|_| Stage::files(vec![])),
+        "systemctl" => systemctl(args),
+        "journalctl" => journalctl(args),
+        "hyprctl" => hyprctl(args),
+        "nmcli" => nmcli(args),
+        "ewe-game" | "ewe-power" | "ewe-conf" | "powerprofilesctl" => exact(prog, args),
         p => {
             let s = first_spec(p).ok_or_else(|| format!("`{p}` is not on the read-only list."))?;
             let parsed = by_spec(p, args, &s)?;
-            check_pos(p, &parsed, s.pos, home)
+            let files = check_pos(p, &parsed, s.pos, home)?;
+            Ok(Stage {
+                files,
+                rebuilt: None,
+                profile: match p {
+                    "lsblk" => Profile::Udev,
+                    "coredumpctl" => Profile::Journal,
+                    _ => Profile::Plain,
+                },
+            })
         }
     }
 }
 
-/// The command as argv stages, with the files it opens, when it only
-/// reads; otherwise why not (the caller then asks with a card).
+/// The command as argv stages, with the files it opens and what its first
+/// program needs, when it only reads; otherwise why not (the caller then
+/// asks with a card).
 pub fn read_only(cmd: &str, home: &str) -> Result<Read, String> {
-    let stages = split(cmd, home)?;
+    let mut stages = split(cmd, home)?;
     let mut files = Vec::new();
-    for (i, s) in stages.iter().enumerate() {
-        files.extend(stage(s, i == 0, home)?);
+    let mut profile = Profile::Plain;
+    for i in 0..stages.len() {
+        let st = stage(&stages[i], i == 0, home)?;
+        files.extend(st.files);
+        if i == 0 {
+            profile = st.profile;
+            if let Some(argv) = st.rebuilt {
+                stages[0] = argv;
+            }
+        }
     }
-    Ok(Read { stages, files })
+    Ok(Read {
+        stages,
+        files,
+        profile,
+    })
 }
 
 // ── the network ─────────────────────────────────────────────────────────────
@@ -1519,7 +1550,9 @@ pub fn auto_allowed(cmd: &str, home: &str) -> Result<Read, String> {
 
 /// Places a command may not name at all when the Assistant asks for it:
 /// keys, keyrings, password stores, shell histories, cloud and agent
-/// credentials, browser data.
+/// credentials, browser data. Looked for in the command as written and as
+/// a shell would read it (quotes and backslashes gone, `~` and `$HOME`
+/// expanded), lowercase.
 const SECRET_PLACES: &[&str] = &[
     ".ssh",
     ".gnupg",
@@ -1534,6 +1567,7 @@ const SECRET_PLACES: &[&str] = &[
     "id_ecdsa",
     "/etc/shadow",
     "/etc/gshadow",
+    "/etc/sudoers",
     ".mozilla",
     ".librewolf",
     "google-chrome",
@@ -1559,50 +1593,554 @@ const SECRET_PLACES: &[&str] = &[
     ".npmrc",
     ".pypirc",
     ".cargo/credentials",
+    "companion.db",
+    "ewe-companion.sock",
 ];
+
+/// The same places as paths, for a word a shell would still expand (a
+/// glob, braces, `$X`, `$(…)`, `$'…'`): it is refused when it could become
+/// one of these. These are under the home; a relative word is tried
+/// against them as written.
+const SECRET_TAILS: &[&str] = &[
+    ".ssh",
+    ".ssh/id_ed25519",
+    ".ssh/id_rsa",
+    ".ssh/id_ecdsa",
+    ".gnupg",
+    ".gnupg/private-keys-v1.d/k.key",
+    ".local/share/keyrings",
+    ".local/share/keyrings/login.keyring",
+    ".local/share/kwalletd",
+    ".password-store",
+    ".local/share/ewe-safe",
+    ".config/ewe-safe",
+    ".zsh_history",
+    ".bash_history",
+    ".histfile",
+    ".python_history",
+    ".node_repl_history",
+    ".local/share/fish/fish_history",
+    ".claude",
+    ".claude/.credentials.json",
+    ".claude.json",
+    ".aws",
+    ".aws/credentials",
+    ".docker/config.json",
+    ".kube",
+    ".kube/config",
+    ".config/rclone",
+    ".config/rclone/rclone.conf",
+    ".netrc",
+    ".pgpass",
+    ".git-credentials",
+    ".config/gh",
+    ".config/gh/hosts.yml",
+    ".config/hub",
+    ".npmrc",
+    ".pypirc",
+    ".cargo/credentials.toml",
+    ".mozilla",
+    ".librewolf",
+    ".config/chromium",
+    ".config/google-chrome",
+    ".config/BraveSoftware",
+    ".config/ewe-browser",
+    ".local/state/ewe/companion/companion.db",
+];
+
+/// …and the ones outside the home.
+const SECRET_ROOTS: &[&str] = &[
+    "/etc/shadow",
+    "/etc/gshadow",
+    "/etc/sudoers",
+    "/etc/NetworkManager/system-connections/c.nmconnection",
+    "/etc/wpa_supplicant/wpa_supplicant.conf",
+    "/var/lib/iwd/n.psk",
+    "/proc/1/environ",
+    "/proc/self/environ",
+];
+
+/// Agents the Assistant may never start (each would bring its own
+/// permissions along).
+const AGENTS: &[&str] = &["claude", "codex", "opencode", "gemini", "aider", "goose"];
+
+/// Variables a shell expands that cannot spell a secret's place by
+/// themselves: what follows them names it (and is checked). The XDG ones
+/// expand to their defaults; the rest stand for one plain word.
+const KNOWN_VARS: &[&str] = &[
+    "PATH",
+    "USER",
+    "LOGNAME",
+    "LANG",
+    "TERM",
+    "SHELL",
+    "PWD",
+    "OLDPWD",
+    "DISPLAY",
+    "WAYLAND_DISPLAY",
+    "XDG_RUNTIME_DIR",
+    "XDG_SESSION_TYPE",
+    "XDG_CURRENT_DESKTOP",
+    "HYPRLAND_INSTANCE_SIGNATURE",
+    "UID",
+    "EUID",
+    "HOSTNAME",
+];
+
+/// One word as a shell reads it: `text` with quotes and backslashes gone
+/// and `~`, `$HOME`, `${HOME}` expanded; `pattern` (a regex) when the shell
+/// would expand it further: what it could become.
+#[derive(Debug, Default)]
+struct Word {
+    text: String,
+    pattern: Option<String>,
+    /// where a shell looks for a program: a segment's first word, or the
+    /// one after `sudo`, `env`, `exec` …
+    program: bool,
+}
+
+/// Words that run the next word as a program.
+const PREFIXES: &[&str] = &[
+    "sudo", "doas", "env", "exec", "command", "nohup", "time", "nice", "setsid", "xargs", "watch",
+    "timeout", "builtin", "eval",
+];
+
+#[derive(Default)]
+struct Lexer {
+    words: Vec<Word>,
+    text: String,
+    pat: String,
+    unsure: bool,
+    in_word: bool,
+    /// at the start of a path component (a glob there never matches a dot)
+    at_start: bool,
+    /// the next word is in a program's place
+    program: bool,
+}
+
+impl Lexer {
+    fn lit(&mut self, s: &str) {
+        if s.is_empty() {
+            self.in_word = true;
+            return;
+        }
+        self.in_word = true;
+        self.text.push_str(s);
+        self.pat.push_str(&regex::escape(s));
+        self.at_start = s.ends_with('/');
+    }
+
+    fn wild(&mut self, re: &str, shown: &str) {
+        self.in_word = true;
+        self.unsure = true;
+        self.text.push_str(shown);
+        self.pat.push_str(re);
+        self.at_start = false;
+    }
+
+    fn end(&mut self) {
+        if self.in_word {
+            let text = std::mem::take(&mut self.text);
+            let pat = std::mem::take(&mut self.pat);
+            let program = self.program;
+            self.program = PREFIXES.contains(&text.rsplit('/').next().unwrap_or(&text));
+            self.words.push(Word {
+                text,
+                pattern: self.unsure.then_some(pat),
+                program,
+            });
+        }
+        self.text.clear();
+        self.pat.clear();
+        self.unsure = false;
+        self.in_word = false;
+        self.at_start = true;
+    }
+
+    /// `$NAME`, `${NAME}`: home, the XDG defaults, a plain word, or (any
+    /// other) anything at all.
+    fn var(&mut self, name: &str, home: &str) {
+        match name {
+            "HOME" => self.lit(home),
+            "XDG_CONFIG_HOME" => self.lit(&format!("{home}/.config")),
+            "XDG_DATA_HOME" => self.lit(&format!("{home}/.local/share")),
+            "XDG_STATE_HOME" => self.lit(&format!("{home}/.local/state")),
+            "XDG_CACHE_HOME" => self.lit(&format!("{home}/.cache")),
+            n if KNOWN_VARS.contains(&n) => self.lit("x"),
+            _ => self.wild(".*", ""),
+        }
+    }
+}
+
+/// From `i` (just past an opening `open`), the index just past its closing
+/// `close`, counting nesting; the end when it never closes.
+fn past_closing(c: &[char], mut i: usize, open: char, close: char) -> usize {
+    let mut depth = 1;
+    while i < c.len() {
+        if c[i] == '\\' {
+            i += 2;
+            continue;
+        }
+        if c[i] == open && open != close {
+            depth += 1;
+        } else if c[i] == close {
+            depth -= 1;
+            if depth == 0 {
+                return i + 1;
+            }
+        }
+        i += 1;
+    }
+    c.len()
+}
+
+/// A `$` at `c[i]`: what it expands to, and the index past it.
+fn dollar(lx: &mut Lexer, c: &[char], i: usize, home: &str) -> usize {
+    let next = c.get(i + 1).copied();
+    match next {
+        Some('{') => {
+            let end = past_closing(c, i + 2, '{', '}');
+            let inner: String = c[i + 2..end.saturating_sub(1).max(i + 2)].iter().collect();
+            if !inner.is_empty()
+                && inner
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+            {
+                lx.var(&inner, home);
+            } else {
+                lx.wild(".*", "");
+            }
+            end
+        }
+        Some('(') => {
+            let end = past_closing(c, i + 2, '(', ')');
+            lx.wild(".*", "");
+            end
+        }
+        // ANSI-C quoting spells any byte: anything at all
+        Some('\'') => {
+            let mut j = i + 2;
+            while j < c.len() && c[j] != '\'' {
+                if c[j] == '\\' {
+                    j += 1;
+                }
+                j += 1;
+            }
+            lx.wild(".*", "");
+            (j + 1).min(c.len())
+        }
+        Some(ch) if ch.is_ascii_alphabetic() || ch == '_' => {
+            let mut j = i + 1;
+            while j < c.len() && (c[j].is_ascii_alphanumeric() || c[j] == '_') {
+                j += 1;
+            }
+            let name: String = c[i + 1..j].iter().collect();
+            lx.var(&name, home);
+            j
+        }
+        Some(ch) if ch.is_ascii_digit() || "@*#?$!-".contains(ch) => {
+            lx.wild(".*", "");
+            i + 2
+        }
+        _ => {
+            lx.lit("$");
+            i + 1
+        }
+    }
+}
+
+/// Split a command into words the way a shell reads them (for the refusal
+/// check only: nothing here runs).
+fn shell_words(cmd: &str, home: &str) -> Vec<Word> {
+    let home = home.trim_end_matches('/');
+    let c: Vec<char> = cmd.chars().collect();
+    let mut lx = Lexer {
+        at_start: true,
+        program: true,
+        ..Default::default()
+    };
+    let mut i = 0;
+    while i < c.len() {
+        let ch = c[i];
+        match ch {
+            ' ' | '\t' | '<' | '>' => {
+                lx.end();
+                i += 1;
+            }
+            '\n' | '\r' | '|' | ';' | '&' | '(' | ')' => {
+                lx.end();
+                lx.program = true;
+                i += 1;
+            }
+            '\\' => {
+                match c.get(i + 1) {
+                    Some('\n') | None => {}
+                    Some(n) => lx.lit(&n.to_string()),
+                }
+                i += 2;
+            }
+            '\'' => {
+                let mut j = i + 1;
+                let mut s = String::new();
+                while j < c.len() && c[j] != '\'' {
+                    s.push(c[j]);
+                    j += 1;
+                }
+                lx.lit(&s);
+                i = j + 1;
+            }
+            '"' => {
+                let mut j = i + 1;
+                lx.in_word = true;
+                while j < c.len() && c[j] != '"' {
+                    match c[j] {
+                        '\\' if matches!(c.get(j + 1), Some('$' | '`' | '"' | '\\')) => {
+                            lx.lit(&c[j + 1].to_string());
+                            j += 2;
+                        }
+                        '\\' if c.get(j + 1) == Some(&'\n') => j += 2,
+                        '$' => j = dollar(&mut lx, &c, j, home),
+                        '`' => {
+                            j = past_closing(&c, j + 1, '`', '`');
+                            lx.wild(".*", "");
+                        }
+                        x => {
+                            lx.lit(&x.to_string());
+                            j += 1;
+                        }
+                    }
+                }
+                i = j + 1;
+            }
+            '$' => i = dollar(&mut lx, &c, i, home),
+            '`' => {
+                i = past_closing(&c, i + 1, '`', '`');
+                lx.wild(".*", "");
+            }
+            '~' if (!lx.in_word || lx.text.ends_with(['=', ':']))
+                && matches!(c.get(i + 1), None | Some('/' | ' ' | '\t' | ':')) =>
+            {
+                lx.lit(home);
+                i += 1;
+            }
+            '*' => {
+                let re = if lx.at_start {
+                    "(?:[^./][^/]*)?"
+                } else {
+                    "[^/]*"
+                };
+                lx.wild(re, "*");
+                i += 1;
+            }
+            '?' => {
+                let re = if lx.at_start { "[^./]" } else { "[^/]" };
+                lx.wild(re, "?");
+                i += 1;
+            }
+            '[' if c[i + 1..].contains(&']') => {
+                let end = i + 1 + c[i + 1..].iter().position(|x| *x == ']').unwrap_or(0) + 1;
+                let re = if lx.at_start { "[^./]" } else { "[^/]" };
+                let shown: String = c[i..end].iter().collect();
+                lx.wild(re, &shown);
+                i = end;
+            }
+            '{' => {
+                let end = past_closing(&c, i + 1, '{', '}');
+                let inner: String = c[i + 1..end.saturating_sub(1).max(i + 1)].iter().collect();
+                let shown: String = c[i..end].iter().collect();
+                if inner.contains(',') || inner.contains("..") {
+                    // alternatives: any of them (or, when they nest or
+                    // count, anything at all)
+                    let plain = !inner
+                        .contains(['{', '}', '*', '?', '[', '$', '`', '\\', '\'', '"'])
+                        && !inner.contains("..");
+                    let re = if plain {
+                        format!(
+                            "(?:{})",
+                            inner
+                                .split(',')
+                                .map(regex::escape)
+                                .collect::<Vec<_>>()
+                                .join("|")
+                        )
+                    } else {
+                        ".*".into()
+                    };
+                    lx.wild(&re, &shown);
+                } else {
+                    lx.lit(&shown);
+                }
+                i = end;
+            }
+            x => {
+                lx.lit(&x.to_string());
+                i += 1;
+            }
+        }
+    }
+    lx.end();
+    lx.words
+}
+
+/// Could this pattern (a word a shell would still expand) become a
+/// secret's place, or (`program`: in a program's place) an agent or Shaun?
+fn could_be_secret(pattern: &str, program: bool, home: &str) -> bool {
+    let Ok(re) = regex::RegexBuilder::new(&format!("^(?:{pattern})$"))
+        .case_insensitive(true)
+        .size_limit(1 << 20)
+        .build()
+    else {
+        // a pattern we cannot read: it could be anything
+        return true;
+    };
+    let home = home.trim_end_matches('/');
+    let places = SECRET_ROOTS
+        .iter()
+        .map(|r| r.to_string())
+        .chain(SECRET_TAILS.iter().map(|t| format!("{home}/{t}")))
+        .chain(SECRET_TAILS.iter().map(|t| t.to_string()));
+    let names: Vec<String> = if program {
+        AGENTS
+            .iter()
+            .copied()
+            .chain(["ewe-companion", "ewe-companiond"])
+            .flat_map(|a| {
+                [
+                    a.to_string(),
+                    format!("/usr/bin/{a}"),
+                    format!("/usr/local/bin/{a}"),
+                    format!("{home}/.local/bin/{a}"),
+                ]
+            })
+            .collect()
+    } else {
+        vec![]
+    };
+    places.chain(names).any(|p| re.is_match(&p))
+}
+
+/// The command as a shell reads it, then each of its words that a shell
+/// could read again (`bash -c '…'`, `eval "…"`, `sudo sh -c …`) read as a
+/// command of its own, three levels deep: every one of them is judged.
+fn levels(cmd: &str, home: &str) -> Vec<Vec<Word>> {
+    let mut out = Vec::new();
+    let mut todo = vec![(cmd.to_string(), 0usize)];
+    while let Some((text, depth)) = todo.pop() {
+        let words = shell_words(&text, home);
+        if depth < 3 {
+            for w in &words {
+                if w.text
+                    .contains(|c: char| c.is_whitespace() || "'\"\\$`|;&()<>~*?[{".contains(c))
+                {
+                    todo.push((w.text.clone(), depth + 1));
+                }
+            }
+        }
+        out.push(words);
+        if out.len() >= 64 {
+            break;
+        }
+    }
+    out
+}
+
+/// The words of a command that may name a place, as a shell would read
+/// them (`~` and `$HOME` expanded), for the daemon to follow symlinks
+/// before it asks [`assistant_refuses_in`] again about where they really
+/// point. Flags give their `=` values; words a shell would still expand are
+/// left out (they are judged by what they could become).
+pub fn command_paths(cmd: &str, home: &str) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    for words in levels(cmd, home) {
+        for w in words.iter().filter(|w| w.pattern.is_none()) {
+            let t = w.text.as_str();
+            let t = match t.strip_prefix('-') {
+                Some(_) => match t.split_once('=') {
+                    Some((_, value)) => value,
+                    None => continue,
+                },
+                None => t,
+            };
+            if !t.is_empty() && !v.iter().any(|x| x == t) {
+                v.push(t.to_string());
+            }
+        }
+    }
+    v.truncate(64);
+    v
+}
 
 /// What the Assistant may never run, not even after a click: Shaun's own
 /// controls (its switches come from the user, never from a model, RFC-007
 /// C1 and docs/ASSISTANT.md 8), another agent (which would bring its own
-/// permissions along), and anything that names a secret's place.
-pub fn assistant_refuses(cmd: &str) -> Option<&'static str> {
-    let low = cmd.to_lowercase();
-    let words: Vec<&str> = low
-        .split(|c: char| c.is_whitespace() || "|;&()`'\"$=".contains(c))
-        .filter(|w| !w.is_empty())
-        .collect();
-    let base = |w: &&str| w.rsplit('/').next().unwrap_or(w).to_string();
-    if low.contains("companion.db") || low.contains("ewe-companion.sock") {
-        return Some("Shaun's own store and socket are off limits to the assistant.");
-    }
-    // keys, keyrings, password stores, histories and credentials: not even
-    // a card (a mail could ask for them; one click would put them in a
-    // model's context). A process's environment by its path's end only:
-    // ~/.config/environment.d is a settings folder
-    if SECRET_PLACES.iter().any(|p| low.contains(p))
-        || words
-            .iter()
-            .any(|w| w.trim_end_matches('/').ends_with("/environ"))
-    {
-        return Some(
-            "The assistant never touches your keys, keyrings, passwords, histories or browser data.",
+/// permissions along), and anything that names a secret's place. Judged as
+/// a shell would read the command (quotes, backslashes, `~`, `$HOME`; a
+/// word with any other expansion, glob or braces is refused when it could
+/// become such a place or name), and as written. `home` is `$HOME`.
+pub fn assistant_refuses_in(cmd: &str, home: &str) -> Option<&'static str> {
+    const STORE: &str = "Shaun's own store and socket are off limits to the assistant.";
+    const SHAUN: &str = "The assistant cannot change Shaun itself: its switches are yours.";
+    const SECRETS: &str =
+        "The assistant never touches your keys, keyrings, passwords, histories or browser data.";
+    const AGENT: &str = "The assistant cannot start another agent.";
+    let mut texts = vec![cmd.to_lowercase()];
+    let levels = levels(cmd, home);
+    for words in &levels {
+        texts.push(
+            words
+                .iter()
+                .map(|w| w.text.to_lowercase())
+                .collect::<Vec<_>>()
+                .join(" "),
         );
     }
-    let bases: Vec<String> = words.iter().map(base).collect();
-    if let Some(i) = bases
-        .iter()
-        .position(|w| w == "ewe-companion" || w == "ewe-companiond")
-        && bases.get(i + 1).map(String::as_str) != Some("status")
-    {
-        return Some("The assistant cannot change Shaun itself: its switches are yours.");
+    for t in &texts {
+        if t.contains("companion.db") || t.contains("ewe-companion.sock") {
+            return Some(STORE);
+        }
+        // keys, keyrings, password stores, histories and credentials: not
+        // even a card (a mail could ask for them; one click would put them
+        // in a model's context). A process's environment by its path's end
+        if SECRET_PLACES.iter().any(|p| t.contains(p))
+            || t.split(|c: char| c.is_whitespace() || "|;&()`'\"$=<>".contains(c))
+                .any(|w| w.trim_end_matches('/').ends_with("/environ"))
+        {
+            return Some(SECRETS);
+        }
     }
-    if bases
-        .iter()
-        .any(|w| ["claude", "codex", "opencode", "gemini", "aider", "goose"].contains(&w.as_str()))
-    {
-        return Some("The assistant cannot start another agent.");
+    for words in &levels {
+        // a word a shell would still expand, judged by what it could become
+        for w in words {
+            if let Some(p) = w.pattern.as_deref()
+                && could_be_secret(p, w.program, home)
+            {
+                return Some(if w.program { AGENT } else { SECRETS });
+            }
+        }
+        let bases: Vec<String> = words
+            .iter()
+            .map(|w| {
+                let t = w.text.to_lowercase();
+                t.rsplit('/').next().unwrap_or(&t).to_string()
+            })
+            .collect();
+        if let Some(i) = bases
+            .iter()
+            .position(|w| w == "ewe-companion" || w == "ewe-companiond")
+            && bases.get(i + 1).map(String::as_str) != Some("status")
+        {
+            return Some(SHAUN);
+        }
+        if bases.iter().any(|w| AGENTS.contains(&w.as_str())) {
+            return Some(AGENT);
+        }
     }
     None
+}
+
+/// [`assistant_refuses_in`] with this process's `$HOME`.
+pub fn assistant_refuses(cmd: &str) -> Option<&'static str> {
+    assistant_refuses_in(cmd, &std::env::var("HOME").unwrap_or_default())
 }
 
 #[cfg(test)]
@@ -1624,54 +2162,54 @@ mod tests {
             "pacman -Qqe",
             "pacman -Ss steam",
             "pacman -Qo /usr/bin/ls",
-            "systemctl --user status ewe-companion.service -n 20",
-            "systemctl status bluetooth --lines=10 --no-pager",
             "systemctl --user list-units --failed --no-pager",
             "systemctl is-active bluetooth",
             "systemctl show bluetooth -p ActiveState,SubState",
+            "systemctl --user show ewe-companion.service -p ActiveState,SubState,Result",
+            "systemctl --user is-failed ewe.service",
             "systemctl",
             "journalctl -n 50 --no-pager -u NetworkManager",
             "journalctl --user -u ewe.service -n 200 -p err --no-pager",
-            "journalctl -b -n50",
-            "journalctl --lines=20 _COMM=Hyprland",
-            "journalctl -n 20 -o short-iso",
+            "journalctl -k -n50",
+            "journalctl -b -k -n 20 -o short-iso",
             "hyprctl monitors -j",
             "hyprctl -j clients",
             "hyprctl -j getoption general:gaps_in",
             "ewe-game status",
             "ewe-power status",
-            "ewe-bt status",
             "ewe-conf get desktop.game.level",
+            "ewe-conf get sync.enabled",
             "lsblk -f",
-            "lsblk -J -o NAME,SIZE /dev/nvme0n1",
+            "lsblk -J -o NAME,SIZE",
             "df -h",
-            "df -h /home",
             "df -h /",
+            "df -h /boot",
             "free -h",
             "uname -a",
             "uptime",
-            "ip -j addr",
-            "ip -br link show",
-            "ip route show",
             "sensors",
             "sensors -j",
             "nmcli general status",
             "nmcli -t -f NAME,TYPE connection show",
             "nmcli radio wifi",
             "cat /proc/meminfo",
-            "cat /proc/mounts",
-            "cat /proc/net/dev",
             "cat /proc/pressure/cpu",
             "cat /sys/class/power_supply/BAT0/capacity",
             "cat /etc/os-release",
             "head -n 20 /etc/pacman.conf",
+            "cat /etc/pacman.d/mirrorlist",
+            "cat /etc/default/grub",
+            "cat /etc/fstab",
+            "cat /etc/systemd/logind.conf",
+            "ls /etc/systemd/logind.conf.d",
             "tail -n 5 /proc/loadavg",
             "ls -la /etc/modules-load.d",
             "ls --color=never /etc/modules-load.d",
             "ls ~/.config/hypr",
-            "ls ~/.config/environment.d",
             "cat ~/.config/hypr/generated/user.lua",
             "grep -i vrr ~/.config/hypr/hyprland.conf",
+            "cat ~/.config/MangoHud/MangoHud.conf",
+            "cat ~/.config/gamemode.ini",
             "grep -n ParallelDownloads /etc/pacman.conf",
             "grep --color=never -n Color /etc/pacman.conf",
             "grep -e Color /etc/pacman.conf",
@@ -1679,28 +2217,21 @@ mod tests {
             "pacman -Q | grep -i steam",
             "pacman -Qqe | wc -l",
             "pacman -Q | grep -ie steam",
-            "journalctl -n 300 --no-pager | grep -i error | tail -n 20",
+            "journalctl -n 300 --no-pager -u NetworkManager | grep -i error | tail -n 20",
             "lsmod | grep ntsync",
             "cat /proc/cpuinfo | grep \"model name\" | head -n 1",
             "systemctl --user list-units --no-pager | sort",
             "date +%F",
             "powerprofilesctl get",
-            "wpctl status",
-            "bluetoothctl devices",
-            "timedatectl",
-            "loginctl list-sessions",
             "coredumpctl list --no-pager",
-            "vulkaninfo --summary",
-            "upower -d",
             "brightnessctl get",
-            "flatpak list",
             "which steam",
             "id -nG",
-            "findmnt /",
             "zramctl",
             "swapon --show",
-            "gamemoded -s",
             "hostname",
+            "lsusb",
+            "lspci -k",
             "cat /usr/share/ewe/VERSION",
             "cat ~/.local/share/ewe/VERSION",
         ] {
@@ -1712,6 +2243,149 @@ mod tests {
         }
     }
 
+    #[test]
+    fn what_shows_other_processes_or_the_sandbox_asks_first() {
+        // the adversarial re-check (2026-12-14): `systemctl status` printed
+        // every process of a unit or slice with its whole command line (a
+        // run's token, a `--pw`); the journal and loginctl carry them too.
+        // And what the sandbox replaces (its own /proc/net, mounts, /home)
+        // would mislead, so it is not a read either
+        for c in [
+            "systemctl --user status ewe-companion.service -n 0",
+            "systemctl --user status ewe-companion.service -n 0 | grep -o -e token",
+            "systemctl status user.slice -n 0",
+            "systemctl status bluetooth --lines=10 --no-pager",
+            "systemctl --user status",
+            "loginctl list-sessions",
+            "loginctl session-status",
+            "loginctl show-session 2",
+            "systemd-cgls",
+            "systemd-cgtop -b -n 1",
+            "ps aux",
+            "ps -ef",
+            "pstree -a",
+            "top -b -n 1",
+            "pgrep -a claude",
+            "cat /proc/1/cmdline",
+            "cat /proc/self/cmdline",
+            "ls /proc",
+            "journalctl -n 50",
+            "journalctl -b -n50",
+            "journalctl --lines=20 _COMM=Hyprland",
+            "journalctl -n 20 -o short-iso",
+            "journalctl -u x -n 5 -o verbose",
+            "journalctl -u 'x y' -n 5",
+            "coredumpctl info",
+            "ip -j addr",
+            "ip route show",
+            "cat /proc/net/dev",
+            "cat /proc/mounts",
+            "findmnt /",
+            "df -h /home",
+            "df -h /tmp",
+            "lsblk /dev/nvme0n1",
+            "ewe-conf get desktop.game",
+            "ewe-conf get desktop",
+            "ewe-conf get sync",
+            "ewe-conf get sync.server",
+            "ewe-conf get system.power",
+            "ewe-conf path",
+            "ewe-bt status",
+            "ls /etc",
+            "cat /etc/environment",
+            "cat /etc/hosts",
+            "cat /etc/machine-id",
+            "cat /etc/crypttab",
+            "cat /etc/systemd/network/wg0.netdev",
+            "ls /etc/ssh",
+            "cat /etc/ssh/sshd_config",
+            "cat ~/.config/environment.d/50-env.conf",
+            "cat ~/.config/kitty/kitty.conf",
+            "ls ~/.config/gtk-3.0",
+            "cat ~/.config/gtk-3.0/bookmarks",
+            "cat ~/.config/mpv/mpv.conf",
+            "cat ~/.config/user-dirs.dirs",
+            "wpctl status",
+            "pactl info",
+            "bluetoothctl devices",
+            "timedatectl",
+            "localectl",
+            "hostnamectl",
+            "upower -d",
+            "vulkaninfo --summary",
+            "glxinfo -B",
+            "vainfo",
+            "flatpak list",
+            "gamemoded -s",
+            "resolvectl status",
+            "hyprctl -j rollinglog",
+            "hyprctl -j getoption 'a b'",
+        ] {
+            assert!(
+                auto_allowed(c, HOME).is_err(),
+                "{c} must ask first: {:?}",
+                read_only(c, HOME)
+            );
+        }
+    }
+
+    #[test]
+    fn a_read_gets_only_what_it_needs_and_services_get_rebuilt_argv() {
+        let r = |c: &str| read_only(c, HOME).unwrap();
+        // the words that reach a service are Shaun's, not the model's
+        let x = r("systemctl --user show ewe-companion.service -p ActiveState,Result");
+        assert_eq!(
+            x.stages[0],
+            [
+                "systemctl",
+                "--user",
+                "--no-pager",
+                "show",
+                "ewe-companion.service",
+                "-p",
+                "ActiveState,Result"
+            ]
+        );
+        assert_eq!(x.profile, Profile::UserManager);
+        let x = r("systemctl -a --failed list-units --type=service");
+        assert_eq!(
+            x.stages[0],
+            [
+                "systemctl",
+                "--no-pager",
+                "--failed",
+                "--all",
+                "--type=service",
+                "list-units"
+            ]
+        );
+        assert_eq!(x.profile, Profile::SystemBus);
+        let x = r("hyprctl monitors -j");
+        assert_eq!(x.stages[0], ["hyprctl", "-j", "monitors"]);
+        assert_eq!(x.profile, Profile::Hyprland);
+        let x = r("ewe-conf get desktop.game.level");
+        assert_eq!(x.stages[0], ["ewe-conf", "get", "desktop.game.level"]);
+        assert_eq!(x.profile, Profile::Plain);
+        for (c, p) in [
+            ("lsblk -f", Profile::Udev),
+            ("journalctl -u x -n 5", Profile::Journal),
+            ("coredumpctl list", Profile::Journal),
+            ("ewe-game status", Profile::EweGame),
+            ("ewe-power status", Profile::EwePower),
+            ("powerprofilesctl get", Profile::SystemBus),
+            ("nmcli general", Profile::SystemBus),
+            ("cat /proc/meminfo", Profile::Plain),
+            ("pacman -Q | grep x", Profile::Plain),
+            ("cat ~/.config/hypr/hyprland.conf", Profile::Plain),
+        ] {
+            assert_eq!(r(c).profile, p, "{c}");
+        }
+        // every key the setup ideas set is a key a read may ask for
+        for k in crate::advisor::ADVICE_KEYS {
+            assert!(EWE_CONF_KEYS.contains(k), "{k}");
+        }
+        assert!(EWE_CONF_KEYS.iter().all(|k| k.split('.').count() >= 2));
+    }
     #[test]
     fn writers_starters_and_shells_are_not_reads() {
         for c in [
@@ -1887,23 +2561,18 @@ mod tests {
         }
         // and every file a read opens is reported, for the second look
         let r = read_only(
-            "grep -n Color /etc/pacman.conf ~/.config/kitty/kitty.conf",
+            "grep -n Color /etc/pacman.conf ~/.config/hypr/hyprland.conf",
             HOME,
         )
         .unwrap();
         assert_eq!(
             r.files,
-            ["/etc/pacman.conf", "/home/you/.config/kitty/kitty.conf"]
+            ["/etc/pacman.conf", "/home/you/.config/hypr/hyprland.conf"]
         );
         let r = read_only("grep -e Color /etc/pacman.conf", HOME).unwrap();
         assert_eq!(r.files, ["/etc/pacman.conf"]);
-        // mount points, devices and pacman's names are no files to open
-        for c in [
-            "df -h /",
-            "findmnt /",
-            "lsblk /dev/nvme0n1",
-            "pacman -Qo /usr/bin/ls",
-        ] {
+        // mount points and pacman's names are no files to open
+        for c in ["df -h /", "lsblk -f", "pacman -Qo /usr/bin/ls"] {
             assert!(read_only(c, HOME).unwrap().files.is_empty(), "{c}");
         }
     }
@@ -1966,17 +2635,29 @@ mod tests {
             assert!(!reads(c), "{c} should not be a read");
         }
         assert!(path_allowed("/etc/pacman.conf", HOME));
-        assert!(path_allowed("/etc/ssh/sshd_config", HOME));
+        assert!(path_allowed("/etc/modprobe.d/nvidia.conf", HOME));
+        assert!(path_allowed("/etc/systemd/sleep.conf", HOME));
+        assert!(path_allowed("/etc/systemd/logind.conf.d/x.conf", HOME));
+        assert!(!path_allowed("/etc/systemd/network/wg0.netdev", HOME));
+        assert!(!path_allowed("/etc/ssh/sshd_config", HOME));
         assert!(!path_allowed("/etc/ssh/ssh_host_rsa_key", HOME));
-        assert!(path_allowed("/etc/ssh/ssh_host_rsa_key.pub", HOME));
-        assert!(path_allowed("/home/you/.config/kitty/kitty.conf", HOME));
-        assert!(!path_allowed("/home/you/.config/kittyx/a", HOME));
+        assert!(!path_allowed("/etc", HOME));
+        assert!(!path_allowed("/etc/hosts", HOME));
+        assert!(path_allowed("/home/you/.config/hypr/hyprland.conf", HOME));
+        assert!(!path_allowed("/home/you/.config/kitty/kitty.conf", HOME));
+        assert!(!path_allowed(
+            "/home/you/.config/environment.d/x.conf",
+            HOME
+        ));
+        assert!(!path_allowed("/home/you/.config/hyprx/a", HOME));
         assert!(!path_allowed("/home/youx/.config/hypr/a", HOME));
+        assert!(!path_allowed("/proc/net/dev", HOME));
+        assert!(!path_allowed("/proc/mounts", HOME));
         // the second look: /proc by its name, the rest by both
-        assert!(real_path_allowed("/proc/mounts", "/proc/4242/mounts", HOME));
+        assert!(real_path_allowed("/proc/cpuinfo", "/proc/cpuinfo", HOME));
         assert!(real_path_allowed(
-            "/proc/net/dev",
-            "/proc/4242/net/dev",
+            "/proc/pressure/cpu",
+            "/proc/pressure/cpu",
             HOME
         ));
         assert!(!real_path_allowed(
@@ -1990,8 +2671,13 @@ mod tests {
             HOME
         ));
         assert!(!real_path_allowed(
-            "/home/you/.config/kitty/x",
+            "/home/you/.config/hypr/x",
             "/home/you/.ssh/id_ed25519",
+            HOME
+        ));
+        assert!(!real_path_allowed(
+            "/home/you/.config/hypr/hist-link",
+            "/home/you/.zsh_history",
             HOME
         ));
     }
@@ -2050,7 +2736,7 @@ mod tests {
         assert_eq!(r.stages, [vec!["ls", "/home/you/.config/hypr"]]);
         assert_eq!(r.files, ["/home/you/.config/hypr"]);
         // a pipe inside quotes is a pattern, not a pipe
-        let r = read_only("grep -E 'a|b' /etc/hosts", HOME).unwrap();
+        let r = read_only("grep -E 'a|b' /etc/hostname", HOME).unwrap();
         assert_eq!(r.stages.len(), 1);
     }
 
@@ -2093,5 +2779,94 @@ mod tests {
         // "/environ" only as a path's end: environment.d is settings
         assert!(assistant_refuses("ls ~/.config/environment.d").is_none());
         assert!(assistant_refuses("cat ~/.config/environment.d/ewe.conf").is_none());
+    }
+
+    #[test]
+    fn refusals_read_the_command_as_a_shell_would() {
+        // the adversarial re-check (2026-12-14): quotes split a secret's
+        // name, and the raw-text check let these through as cards
+        for c in [
+            "cat ~/.cl''aude/.credentials.json",
+            "cat ~/.zsh_hist''ory",
+            "claud''e -p 'say hi'",
+            "ewe-compan''ion assistant off",
+            "cat ~/.cl\\aude/.credentials.json",
+            "cat ~/.zsh_hist\\ory",
+            "cat \"$HOME/.zsh_history\"",
+            "cat ${HOME}/.ssh/id_ed25519",
+            "cat $HOME/.cl\"\"aude/.credentials.json",
+            "c\\laude -p hi",
+            "\"/usr/bin/claude\" -p hi",
+            "sudo -u you ewe-compan\"\"ion assistant on",
+            // a shell or eval reads it again
+            "bash -c 'cat ~/.zsh_hist\"\"ory'",
+            "sh -c \"cat \\$HOME/.cl''aude/.credentials.json\"",
+            "eval 'claud''e -p hi'",
+            // globs, braces and expansions that could become a secret
+            "cat ~/.cl*/.credentials.json",
+            "cat ~/.cl?ude/.credentials.json",
+            "cat ~/.zsh_hist*",
+            "cat ~/.zsh_h[i]story",
+            "cat ~/.{zsh,bash}_hist{ory,x}",
+            "ls ~/.ss?",
+            "cat ~/.ss?/*",
+            "cat ~/.config/*/hosts.yml",
+            "cat /proc/*/environ",
+            "cat /etc/sha?ow",
+            "X=.zsh_his; cat ~/${X}tory",
+            "cat ~/$X",
+            "cat $(echo fn5ehfgZ | base64 -d)",
+            "cat `printf '\\056zsh_history'`",
+            "cat $'\\x2ezsh_history'",
+            "$X -p hi",
+            "${AGENT} -p hi",
+            "cl* -p hi",
+            "~/.local/bin/cla?de -p hi",
+            "sudo cl?ude -p hi",
+            "ewe-compan* assistant off",
+            "cat ~/.local/state/ewe/companion/compan*.db",
+        ] {
+            assert!(assistant_refuses_in(c, HOME).is_some(), "{c}");
+        }
+        for c in [
+            "ls ~/.config/hypr",
+            "cat ~/.config/hypr/*.conf",
+            "ls ~/Downloads/*.pdf",
+            "ls *.json",
+            "grep -r foo ~/Projects/x/*.rs",
+            "ls /usr/share/{applications,icons}",
+            "echo $PATH",
+            "echo \"$XDG_RUNTIME_DIR\"",
+            "ls $XDG_CONFIG_HOME/hypr",
+            "cat /etc/os-release",
+            "grep -E 'a|b' /etc/hostname",
+            "find ~/Music -name '*.flac'",
+            "ewe-companion status",
+            "pacman -Qs claude-code-x",
+            "du -sh ~/.cache/*",
+        ] {
+            assert!(assistant_refuses_in(c, HOME).is_none(), "{c}");
+        }
+    }
+
+    #[test]
+    fn the_words_a_command_names_for_the_symlink_look() {
+        let p = command_paths(
+            "cat ~/.config/hypr/hist-link --file=/etc/x 'a b' rel/x -n 5",
+            HOME,
+        );
+        for w in [
+            "/home/you/.config/hypr/hist-link",
+            "/etc/x",
+            "a b",
+            "rel/x",
+            "cat",
+        ] {
+            assert!(p.iter().any(|x| x == w), "{w}: {p:?}");
+        }
+        assert!(!p.iter().any(|x| x == "-n"));
+        // a shell's -c is read again
+        let p = command_paths("bash -c 'cat ~/x'", HOME);
+        assert!(p.iter().any(|x| x == "/home/you/x"), "{p:?}");
     }
 }

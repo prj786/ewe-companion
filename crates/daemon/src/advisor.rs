@@ -479,7 +479,9 @@ pub fn suggest(
         return Ok("Saved: the user sees your words with Shaun's Do it.".into());
     }
     let action = if !command.is_empty() {
-        if let Some(why) = companion_core::assistant::refused_command(command) {
+        let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
+        if let Some(why) = crate::assistant::refused_anywhere(command, std::path::Path::new(&home))
+        {
             return Err(why);
         }
         if crate::assistant::looks_like_it_holds_a_secret(command) {
@@ -608,7 +610,18 @@ pub async fn do_it(hub: &Arc<Hub>, id: &str) -> Reply {
             terminal,
             undo,
             ..
-        } => match crate::chat::propose_with_undo(hub, command, &title, *terminal, undo.clone()) {
+        } => match (a.source == "assistant")
+            .then(|| {
+                // the Assistant's: judged again at the click (a symlink may
+                // point somewhere else by now)
+                let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
+                crate::assistant::refused_anywhere(command, std::path::Path::new(&home))
+            })
+            .flatten()
+            .map(Err)
+            .unwrap_or_else(|| {
+                crate::chat::propose_with_undo(hub, command, &title, *terminal, undo.clone())
+            }) {
             Ok(c) => Reply {
                 kind: "answer",
                 text: format!("{title}: this command does it. Run it when you are ready."),

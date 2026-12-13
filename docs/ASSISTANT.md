@@ -103,8 +103,9 @@ Every rule here is in code and in a test.
     `core/redact.rs`, `daemon/assistant.rs` `run_tool`, `daemon/jobs.rs`).
     "No shell" became: no shell of its own, and every command through one
     tool whose decision is in the daemon, never in the model. Hardened
-    after an independent security review (2026-12-13, twelve findings,
-    each a regression test):
+    after an independent security review (2026-12-13, twelve findings) and
+    its adversarial re-check (2026-12-14, five more), each a regression
+    test:
     - **Refused everywhere, before the tool runs** (the gate already, and the
       tool again; not even a card): `shell::assess`'s Refused list (wiping a
       disk or home, a partial upgrade, writing ewe.conf, printing a password
@@ -115,7 +116,20 @@ Every rule here is in code and in a test.
       (`~/.ssh`, `~/.gnupg`, `keyrings`, `.kdbx`, `*_history`, `~/.claude/`,
       `~/.aws/`, `~/.docker/config`, `~/.kube/`, `rclone/`, `.netrc`,
       `.pgpass`, `.git-credentials`, `.npmrc`, `/etc/shadow`, a path ending
-      in `/environ` …).
+      in `/environ` …). Judged three ways (`inspect::assistant_refuses_in`):
+      as written; as a shell reads it (quotes and backslashes gone, `~`,
+      `$HOME`, `${HOME}` and the XDG folders expanded, and a word that a
+      shell or `eval` reads again, `bash -c '…'`, read again, three levels
+      deep), so `cat ~/.cl''aude/…`, `claud''e`, `ewe-compan''ion` and
+      `cat $HOME/.zsh_h\istory` are refused; and, for a word a shell would
+      still expand (a glob, braces, `$X`, `$(…)`, backticks, `$'…'`), by
+      what it could become: `cat ~/.cl*/.credentials.json`, `cat ~/${X}tory`
+      and `$X -p …` are refused, `ls ~/Downloads/*.pdf` is not. Then the
+      daemon follows every path the command names (and its folder) through
+      symlinks and judges where it really points
+      (`assistant::refused_real_places`): a link in `~/.config/hypr` to a
+      history is refused, when the command is asked for, when a suggestion
+      is saved, and again when you click its Run.
     - **Runs at once only when it is a read, and only in a sandbox**:
       - *Parsed, never a shell*: the command becomes argv stages (no `$`,
         backticks, `;`, `&`, redirections, globs). Flags are parsed like
@@ -125,38 +139,74 @@ Every rule here is in code and in a test.
         and `-e` is known from what was actually parsed, in a pipe too.
       - *A program from the allowlist with its own argument rules*, each
         read in its source to be a pure read that starts nothing and reaches
-        no other computer: `pacman -Q…`/`-Ss`; `systemctl` lists, `is-…`,
-        `status <one unit> -n ≤50` (never `-l`), `show <one unit> -p` with
-        state properties only (never `Environment=`; never `cat` or
-        `show-environment`); `journalctl -n ≤1000` with the short formats
-        only (never `-f`, `-o verbose|json|export`); `hyprctl … -j` reads;
-        ewe's tools as exact pairs only (`ewe-game status`, `ewe-power
-        status`, `ewe-bt status`, `ewe-conf get <key>`, `ewe-conf path`:
-        never by prefix, since `ewe-setup` ignores its arguments and
-        redeploys); `gamemoded -s` only; `hostname` with no flags (its
-        `-f/-d/-i` ask DNS); `lspci` without `-q`; `lsblk`, `df`, `free`,
-        `uname`, `ip -j addr|link|route`, `sensors`, `nmcli` reads (never
-        `--show-secrets`, never a Wi-Fi scan); `loginctl` lists and `show-*`
-        (never `session-status`, which lists command lines); `coredumpctl
-        list` only; and `cat`/`head`/`tail`/`ls`/`grep`/`stat` only on
-        absolute files under `/proc` (never a process's), `/sys`, `/etc`
-        (never shadow, sudoers, keys, VPN or Wi-Fi secrets) or a short list
-        of your settings folders (`~/.config/hypr`, `kitty` …; never
-        `ewe.conf` whole). A pipe leads only into a filter reading stdin.
+        no other computer, and that tells the truth from inside the sandbox:
+        `pacman -Q…`/`-Ss`; `systemctl` lists, `is-…` and `show <one unit>
+        -p` with state properties only (never `status`: it prints every
+        process of a unit or a slice with its whole command line, a run's
+        token or a `--pw` among them; never `Environment=`, `cat` or
+        `show-environment`); `journalctl -u <unit>` (or `-k`) `-n ≤1000`
+        with the short formats only (never the whole journal, `-f`, `-o
+        verbose|json|export`); `hyprctl -j` reads; `nmcli` reads (never
+        `--show-secrets`, never a Wi-Fi scan); `coredumpctl list`;
+        `powerprofilesctl get`; ewe's tools as exact pairs only (`ewe-game
+        status`, `ewe-power status`, `ewe-conf get` of one key from a short
+        list, never a section: never by prefix, since `ewe-setup` ignores its
+        arguments and redeploys); `hostname` with no flags (its `-f/-d/-i`
+        ask DNS); `lspci` without `-q`; `lsblk`, `df` of `/`, `/boot`,
+        `/efi`, `/var` or `/usr`, `free`, `uname`, `sensors`, `lsusb`; and
+        `cat`/`head`/`tail`/`ls`/`grep`/`stat` only on absolute files under
+        `/proc` (the machine's: never a process's, never `mounts` or `net`,
+        which are the sandbox's own), `/sys`, a short list of `/etc`
+        (`os-release`, `hostname`, `locale.conf`, `vconsole.conf`,
+        `mkinitcpio.conf`, `pacman.conf`, `pacman.d/mirrorlist`, `fstab`,
+        `default/grub`, `kernel/cmdline`, `modprobe.d`, `modules-load.d`,
+        `sysctl.d`, `mkinitcpio.d`, `X11/xorg.conf.d`, `udev/rules.d`,
+        `systemd/*.conf` and their `.conf.d`) or a short list of your
+        settings folders (`~/.config/hypr`, `fontconfig`, `pipewire`,
+        `wireplumber`, `MangoHud`, `gamemode.ini`, `mimeapps.list`,
+        `xdg-desktop-portal`; never `kitty` (its remote-control password),
+        `environment.d` (variables), GTK's bookmarks, `mpv`, or `ewe.conf`
+        whole). Nothing that lists other processes (`ps`, `top`, `pstree`,
+        `loginctl`, `systemd-cgls`, `/proc/<pid>`): command lines carry
+        tokens. A pipe leads only into a filter reading stdin.
       - *Every file it opens is checked twice*: by its name, and again where
         it really points after symlinks (`/proc`'s own links by the name).
         A relative path is never a read.
-      - *In bubblewrap* (`jobs::run_read`): a read-only root; no network,
-        IPC or other process ids (only `systemctl --user` keeps the host's,
-        since the user manager checks who asks); a clean environment; a
-        home that is an empty tmpfs with only those settings folders and
-        ewe's own tool folders bound back read-only; `/tmp`, `/var/tmp`,
-        removable disks, other homes and Shaun's own runtime folder hidden;
-        its working folder empty; its own session; it dies with the daemon.
-        A parsing slip still cannot read a key or a history, write, or
-        reach the network (`the_sandbox_holds_even_when_the_parser_is_bypassed`
-        runs those argv lists past the parser). No working `bwrap`: reads
-        become cards.
+      - *In bubblewrap* (`jobs::run_read`), and this holds whatever the
+        parser said (`the_sandbox_holds_even_when_the_parser_is_bypassed`
+        runs argv lists that never pass it): a read-only root; its own
+        `/dev` (no disks, no GPU, a private `/dev/shm`); an empty `/run`, so
+        no system or session bus (no transient unit started outside the
+        sandbox), no Hyprland, Wayland or PipeWire socket, none of Shaun's
+        files or its socket, no systemd socket and no resolver; no network
+        (only the loopback, and no DNS); its own IPC, host name and process
+        ids, so no other process's command line; a clean environment (no
+        bus, Wayland or Hyprland variable); a home that is an empty tmpfs
+        with only those settings folders and ewe's own tool folders bound
+        back read-only; `/tmp`, `/var/tmp`, removable disks and other homes
+        hidden; its working folder empty; its own session; it dies with the
+        daemon. A program that needs a service gets exactly that one thing
+        back, and only the first program of a read (the filters after a pipe
+        never): `lsblk` udev's database; `journalctl` and `coredumpctl` the
+        journal's volatile folder; `systemctl`, `nmcli` and
+        `powerprofilesctl` the system bus (and `ewe-power status`
+        `/run/ewe-power`); `hyprctl` this Hyprland's socket folder;
+        `ewe-game status` its state file, that socket folder and
+        `/dev/ntsync`; `systemctl --user` the user manager's private socket.
+        The last is the one exception to the rest: the user manager refuses
+        a caller in another pid namespace, so it keeps the computer's
+        process ids; and for it, as for `systemctl` and `hyprctl`, the argv
+        that runs is rebuilt by Shaun from the parsed verb, unit, properties
+        or read, never the words the model gave
+        (`a_read_gets_only_what_it_needs_and_services_get_rebuilt_argv`).
+        The session bus, Wayland, PipeWire and Shaun's socket are never
+        given back (`each_profile_gets_one_socket_and_never_the_session_bus`).
+        No working `bwrap`: reads become cards.
+    - **The run's token is on no command line**: Claude Code gets
+      `--mcp-config <file>`, and that file names the token's file
+      (`ewe-companion mcp --token-file …`); both are 0600 in the runs'
+      private folder (`$XDG_RUNTIME_DIR/ewe-companion/runs`, 0700, which no
+      read's sandbox sees) and go when the run ends.
     - **Everything else is a card** with the exact command, the folder it
       runs in (resolved first: a folder that is not there, or a relative
       one, is an error back to the model and no card), the assistant's
@@ -178,11 +228,15 @@ Every rule here is in code and in a test.
       not, counted in the run's five suggestions; a command with a token or
       a password in it is refused, never suggested.
     - **Output to the model** is its last 8 KB, cleaned (`core/redact.rs`: a
-      secret's assignment anywhere in a line, `{"accessToken": …}` and
-      `export PGPASSWORD=…` included, the value after `--token` or
-      `--password`, mysql's or sshpass's `-p`, token shapes inside JSON and
-      `KEY=value`, card numbers), and marked as data. Commands shown to a
-      model are cleaned the same way.
+      secret's assignment anywhere in a line, `{"accessToken": …}`,
+      `export PGPASSWORD=…`, `SMTP_PASS=`, `DB_PW=`, Hyprland's `env =
+      SMTP_PASS,…`, `remote_control_password "…"` included; the value after
+      `--token`, `--password`, `--pw`, `--pass` (apart, after `=`, or inside
+      JSON), mysql's or sshpass's `-p`, `Basic` or `Bearer`; a URL's
+      password; token shapes inside JSON, `KEY=value`, paths and URLs
+      (`AKIA…`/`ASIA…` among them); 32 hex digits or more after a quote;
+      card numbers), and marked as data. Commands shown to a model are
+      cleaned the same way.
     - **Budgets**: 20 commands a run; 30 s for a read, 10 minutes for an
       allowed command, 30 minutes for a watched terminal; the tool answers
       "still running as job …" after two minutes, and `mcp__shaun__job`
@@ -324,8 +378,10 @@ usual `card.answer {id, action}`.
 ### CLI
 
 `ewe-companion assistant [status|on|off|pause|resume|brief|checkin|task <words>|stop <id>|routines|log|discover|forget]`
-— JSON, exit 0. `ewe-companion mcp --token <t>` is the MCP server Claude
-Code starts (stdio JSON-RPC, like `hook`, the other exception to JSON-out).
+— JSON, exit 0. `ewe-companion mcp --token-file <path>` is the MCP server
+Claude Code starts (stdio JSON-RPC, like `hook`, the other exception to
+JSON-out); it reads the run's token from that 0600 file, so the token is on
+no command line (`--token <t>` still works by hand).
 
 Daemon verbs: `assistant` (`{act, …}` as above, plus `log`, `status`),
 `assistant.gate` / `assistant.facts` / `assistant.suggest` and, since 0.5,

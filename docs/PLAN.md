@@ -1886,6 +1886,23 @@ Two powers on `feat/advisor-terminal` (both repos), 0.5 to be.
       pause, redaction gaps, typed-ahead passwords in any language, the
       power idea's `mode`, documented reads that were carded, reworded ideas
       unmarked, suggestions over the budget. Reads now run in bubblewrap.
+- [x] **Its adversarial re-check** (2026-12-14, against b7da772): five
+      more, each reproduced by the reviewer's harness and now a regression
+      test. Process command lines (`systemctl status` printed the run's
+      token in Claude Code's `--mcp-config`, a canary's `--pw`): `status`,
+      `loginctl` and process listings are no reads, the token lives in a
+      0600 file (`mcp --token-file`), quoted long hex is dotted. Secrets in
+      settings folders: kitty and environment.d (and GTK, mpv, quickshell,
+      fastfetch, user-dirs) left `CONFIG_OK`; redact.rs learned `_pass`,
+      `_pw`, `NAME,value`, `key "value"`, `--pw`, URL passwords, `Basic`.
+      Refusal by raw text: it now reads the command as a shell would (and
+      inside `bash -c`), judges globs and `$X` by what they could become,
+      and follows symlinks (at the click too). The sandbox: `/run` empty
+      (no DNS, no session bus, no transient units outside it, no Hyprland
+      or Shaun socket), its own `/dev`, no bus/Wayland variables, one socket
+      back per program that needs it; `systemctl` and `hyprctl` argv rebuilt.
+      `ewe-conf get` of listed keys only; `ip`, `findmnt`, `/proc/mounts`
+      and `/proc/net` (the sandbox's own) gone; `/etc` an explicit list.
 - [ ] A watched `sudo` in a real kitty with the owner's password; a real
       Assistant command card; the setup check with real Claude Code; light
       mode in the harness; CI's bubblewrap on the GitHub runner.
@@ -2248,4 +2265,19 @@ Run `project-map/.vault/vault-check.sh --diagrams` after each.
   network, a read-only root, a home of settings folders only), so the next
   slip still cannot read a secret.
 - **Allowlists are exact, never by prefix**: `ewe-setup status` redeploys.
+- **A sandbox is what it hides, and `/run` is most of it** (the
+  adversarial re-check, 2026-12-14): a read-only root with no network
+  still answered DNS through resolved's socket, started a program outside
+  itself through the session bus, and reached Hyprland and Shaun. Hide
+  `/run` whole and give each program back the one socket it needs.
+- **Command lines are not private**: anything a process gets on its argv
+  (a token, a `--pw`) is one `systemctl status` away. Secrets go in files
+  only the user can read, and no read lists processes.
+- **Click every button a test can reach**: a command suggestion's Run
+  had never been pressed in a test, and its store guard (held through an
+  `if let` block) deadlocked the daemon the first time.
+- **Refuse what a shell would read, not what was typed**: quotes,
+  backslashes, globs, `$X` and symlinks all turned a refused name into an
+  allowed card until the check read the command like a shell and followed
+  every path.
 

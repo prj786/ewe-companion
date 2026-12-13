@@ -176,10 +176,11 @@ How it keeps you safe:
 - **It can look at this computer, and asks before it changes anything**
   (built for the next release). It runs commands only through Shaun: a
   read-only look from a short list (`pacman -Q`, `systemctl is-active`,
-  `journalctl -n 50`, `hyprctl -j monitors`, `ewe-game status`, files under
-  /proc, /sys and /etc …) runs at once, inside a sandbox with no network,
-  nothing of your home but a few settings folders, and nothing it can
-  write; anything else is a card with the exact command and the folder it
+  `journalctl -u <service> -n 50`, `hyprctl -j monitors`, `ewe-game
+  status`, files under /proc, /sys and some of /etc …) runs at once, inside
+  a sandbox with no network, no access to your desktop's other programs or
+  their command lines, nothing of your home but a few settings folders,
+  and nothing it can write; anything else is a card with the exact command and the folder it
   runs in, **Allow once** or **Deny**, never "always"; a command that needs
   your password opens in a terminal you type into, and it sees only how it
   ended. In a brief or a check-in, nothing but those looks runs: anything

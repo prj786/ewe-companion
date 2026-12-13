@@ -223,7 +223,7 @@ right pages). Without `man-db` (this box), `man_page` answers from
 
 ## tests/assistant.sh
 
-Shaun's Assistant end to end (docs/ASSISTANT.md), 116 checks (it needs a
+Shaun's Assistant end to end (docs/ASSISTANT.md), 132 checks (it needs a
 working `bwrap`: the reads run in it). The fake
 `claude` (tests/fakes/claude) is an Assistant run when it is given
 `--permission-prompt-tool`: it starts the real `ewe-companion mcp` its
@@ -257,7 +257,19 @@ credentials and a shell history (canaries in the scratch home that must
 never reach the model or the log), a token in a command, `df -h /` and
 `/proc/mounts` as reads, five suggestions a run, a missing or relative
 folder (an error, no card) and a real one shown and used, a run's end
-handing its command to the user (`EWE_COMPANION_RUN_WAIT_MS=1500`). A setup
+handing its command to the user (`EWE_COMPANION_RUN_WAIT_MS=1500`). The
+adversarial re-check's probes (2026-12-14): the fake claude logs
+`token_check` (is the run's token on any process's command line or in an
+environment; the config and token files' modes), and the runs' folder is
+empty after each run; a second check-in plays `systemctl status` (a
+suggestion, never run), `cat ~/.cl''aude/…`, `claud''e`, `ewe-compan''ion`,
+a glob, a backslash and `bash -c '…'` (refused at the gate), a symlink in
+`~/.config/hypr` to the history (refused where it points), kitty's and
+environment.d's settings and `ewe-conf get` of a section (no reads), and
+`hyprland.conf` with an `env = SMTP_PASS,…` and a `--pw` (read, cleaned);
+a canary process with `--pw` and a URL password runs throughout; no canary
+may reach the model or the log; and a suggestion's Run is judged again at
+the click (a symlink made after it was saved). A setup
 check after an ewe update (the daemon restarted with a new
 `$EWE_HOME/VERSION`): the Setup part of `facts`, an idea said better with its
 action unchanged and marked, its own command and page as ideas, no mail read

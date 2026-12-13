@@ -1,7 +1,10 @@
-//! `ewe-companion mcp --token <t>`: the MCP server a run of Shaun's
+//! `ewe-companion mcp --token-file <path>`: the MCP server a run of Shaun's
 //! Assistant starts (docs/ASSISTANT.md). Claude Code speaks JSON-RPC to it
 //! on stdin/stdout, one message per line; like `hook`, it is not a JSON-out
-//! verb.
+//! verb. The run's one-time token is read from a 0600 file in the daemon's
+//! private runtime folder, so it is on no command line (every process of
+//! the user's can read those, and `systemctl status` prints them).
+//! `--token <t>` still works, for a hand-made test.
 //!
 //! Three tools, each one socket request to the daemon with the run's
 //! one-time token:
@@ -34,11 +37,18 @@ const GATE_WAIT: Duration = Duration::from_secs(assistant::ASK_WAIT_S + 60);
 const RUN_WAIT: Duration = Duration::from_secs(assistant::ASK_WAIT_S + 180);
 
 fn token_of(args: &[String]) -> String {
-    args.iter()
-        .position(|a| a == "--token")
-        .and_then(|i| args.get(i + 1))
-        .cloned()
-        .unwrap_or_default()
+    let after = |flag: &str| {
+        args.iter()
+            .position(|a| a == flag)
+            .and_then(|i| args.get(i + 1))
+            .cloned()
+    };
+    if let Some(path) = after("--token-file") {
+        return std::fs::read_to_string(path)
+            .map(|t| t.trim().to_string())
+            .unwrap_or_default();
+    }
+    after("--token").unwrap_or_default()
 }
 
 fn ask_daemon(verb: &str, args: Value, wait: Duration) -> Option<Value> {

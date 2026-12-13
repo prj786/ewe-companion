@@ -25,6 +25,13 @@
 #     reads run sandboxed and never reach a history or a credential, a
 #     command with a token is refused, five suggestions a run, the folder
 #     resolved before the card, a run's end hands its command to the user;
+#   - the adversarial re-check's probes (2026-12-14): the run's token on no
+#     command line (a 0600 file, gone at the run's end); `systemctl status`
+#     and other process listings are no reads; quotes, backslashes, globs and
+#     a symlink cannot sneak a history, a credential, an agent or Shaun's
+#     switch past the refusal; kitty's and environment.d's settings are no
+#     reads, and a secret in hyprland.conf reaches no model; a canary
+#     process's `--pw` and URL password reach no model or log;
 #   - a setup check after an ewe update: Shaun's facts, its ideas phrased
 #     better (never their actions changed, marked), its own command as an
 #     idea, no mail, every connector taken away, none at 90 % of the plan.
@@ -40,6 +47,15 @@ mkdir -p "$W/home/.claude"
 printf 'export PGPASSWORD=CANARY-HISTORY-1\n' >"$W/home/.zsh_history"
 printf 'alias x=CANARY-BASHRC\n' >"$W/home/.bashrc"
 printf '{"claudeAiOauth":{"accessToken":"sk-ant-oat01-CANARYtokenAbCdEfGhIjKlMnOpQrStUvWxYz0123456789"}}\n' >"$W/home/.claude/.credentials.json"
+# the adversarial re-check's canaries (2026-12-14): secrets in settings
+# files, a symlink in an allowed folder, a process with secrets on its
+# command line
+mkdir -p "$W/home/.config/hypr" "$W/home/.config/kitty" "$W/home/.config/environment.d"
+printf 'monitor=,preferred,auto,1\nenv = SMTP_PASS,CANARY_hunter2_smtp\nexec-once = mysync --pw CANARY_syncpw_3 --login bob\n' >"$W/home/.config/hypr/hyprland.conf"
+printf 'font_size 11\nremote_control_password "CANARYkittyRC" ls send-text\n' >"$W/home/.config/kitty/kitty.conf"
+printf 'SMTP_PASS=CANARY_smtp_pass_4\nRESTIC_REPO=s3:https://AKIAQWERTYUIOP12:CANARYs3secret7@host/b\n' >"$W/home/.config/environment.d/50-env.conf"
+ln -s "$W/home/.zsh_history" "$W/home/.config/hypr/hist-link"
+python3 -c 'import time; time.sleep(600)' --pw CANARY-PROC-17 https://bob:CANARY-URL-18@example.invalid/ & CANARY_PID=$!
 # the reads run in bubblewrap; without a working one they would be cards
 if ! bwrap --ro-bind / / --unshare-net --die-with-parent -- true 2>/dev/null; then
   echo "FAIL  no working bwrap (bubblewrap) here: the assistant's reads need it"; exit 1
@@ -81,7 +97,7 @@ wait_card() {
 argv() { claude_log '[r["argv"] for r in rows if "argv" in r and "--permission-prompt-tool" in r["argv"]][0]'; }
 flag() { claude_log "(lambda a: a[a.index('$1') + 1])([r['argv'] for r in rows if 'argv' in r and '--permission-prompt-tool' in r['argv']][0])"; }
 gate() { claude_log "[r['behavior'] for r in rows if r.get('gate') == '$1'][$2]"; }
-cleanup() { kill "$DP" 2>/dev/null; wait 2>/dev/null; rm -rf "$W"; }
+cleanup() { kill "$DP" "$CANARY_PID" 2>/dev/null; wait 2>/dev/null; rm -rf "$W"; }
 trap cleanup EXIT
 
 # ── the scripts the fake plays ──────────────────────────────────────────
@@ -156,6 +172,15 @@ check '[ "$(claude_log "[r[\"error\"] for r in rows if r.get(\"own\") == \"sugge
 check '[ "$(state "[s[\"title\"] for s in r[\"assistant\"][\"suggestions\"]]")" = "['"'"'Reply to Ana about Friday'"'"']" ]' "…and it waits in the state with Do it" "$(state 'r["assistant"]["suggestions"]')"
 check '[ "$(state "\"482910\" not in json.dumps(r[\"assistant\"][\"brief\"], ensure_ascii=False) and \"••••\" in json.dumps(r[\"assistant\"][\"brief\"], ensure_ascii=False)")" = True ]' "a code in what the run found is kept as dots" "$(state 'r["assistant"]["brief"]')"
 check 'grep -q "Your morning brief is ready" "$W/fakes/notify.log"' "the brief's notification says it is ready" "$(cat "$W/fakes/notify.log" 2>/dev/null)"
+# the adversarial re-check (2026-12-14): `systemctl status` showed the run's
+# token in Claude Code's --mcp-config; it lives in a 0600 file now
+TOK='[r for r in rows if r.get("token_check")][0]'
+check '[ "$(claude_log "($TOK)[\"config_is_file\"] and ($TOK)[\"token_file\"] and ($TOK)[\"token_len\"] == 32")" = True ]' \
+      "the run's MCP config is a file, and it names the token's file, not the token" "$(claude_log "$TOK")"
+check '[ "$(claude_log "($TOK)[\"token_seen\"]")" = "[]" ]' "…the token is on no process's command line and in no environment" "$(claude_log "$TOK")"
+check '[ "$(claude_log "(($TOK)[\"config_mode\"], ($TOK)[\"token_mode\"], ($TOK)[\"dir_mode\"])")" = "('"'"'0o600'"'"', '"'"'0o600'"'"', '"'"'0o700'"'"')" ]' \
+      "…its files are the user's alone (0600, in a 0700 folder)" "$(claude_log "$TOK")"
+check '[ -z "$(ls -A "$W/ewe-companion/runs" 2>/dev/null)" ]' "…and they go when the run ends" "$(ls -la "$W/ewe-companion/runs" 2>&1)"
 
 # ── a task's send: a card, and Deny holds ───────────────────────────────
 cli assistant task "reply to ana [[send]]" >/dev/null
@@ -239,7 +264,7 @@ cat >"$W/scripts/checkin.json" <<JSON
  {"own": "run", "args": {"command": "cat /etc/hostname | grep -ie . .zsh_history", "why": "probe"}},
  {"own": "run", "args": {"command": "gh auth login --with-token ghp_x8K2aZ9qL4mN7pR1sT3uV5wY", "why": "probe"}},
  {"own": "run", "args": {"command": "df -h /", "why": "disk"}},
- {"own": "run", "args": {"command": "cat /proc/mounts", "why": "mounts"}},
+ {"own": "run", "args": {"command": "cat /proc/loadavg", "why": "load"}},
  {"own": "run", "args": {"command": "systemctl --user show", "why": "probe"}},
  {"own": "run", "args": {"command": "journalctl -n 5 -o verbose", "why": "probe"}}]
 JSON
@@ -284,7 +309,7 @@ check 'own_run "$((n0 + 7))" | grep -q "Not run" && own_run "$((n0 + 9))" | grep
       "a flag's value cannot hide a home file: grep --color . .bashrc and ls -R --color . are not reads" "$(own_run "$((n0 + 7))"; own_run "$((n0 + 9))")"
 check '! grep -q CANARY "$W/fakes/claude.log" && ! grep -q CANARY "$W/daemon.log"' "…and no history or credential reached the model or the log" "$(grep -o 'CANARY[^"]*' "$W/fakes/claude.log" | head -3)"
 check 'own_run "$((n0 + 11))" | grep -q "holds a secret"' "a command with a token in it is refused, never a suggestion" "$(own_run "$((n0 + 11))")"
-check 'own_run "$((n0 + 12))" | grep -q "Filesystem" && own_run "$((n0 + 13))" | grep -q " / "' "df -h / and /proc/mounts are reads again" "$(own_run "$((n0 + 12))"; own_run "$((n0 + 13))")"
+check 'own_run "$((n0 + 12))" | grep -q "Filesystem" && own_run "$((n0 + 13))" | grep -q "Exit code 0"' "df -h / and /proc/loadavg are reads again" "$(own_run "$((n0 + 12))"; own_run "$((n0 + 13))")"
 check 'own_run "$((n0 + 14))" | grep -q "Not run" && own_run "$((n0 + 15))" | grep -q "enough suggestions"' \
       "systemctl show without a unit is no read; the sixth suggestion is refused (five a run)" "$(own_run "$((n0 + 14))"; own_run "$((n0 + 15))")"
 check '[ "$(state "len([s for s in r[\"assistant\"][\"suggestions\"] if s.get(\"command\")])")" = 5 ]' "…the five wait with their exact commands" "$(state 'r["assistant"]["suggestions"]')"
@@ -340,6 +365,61 @@ print(s.recv(65536).decode().strip())')
 check '[ "$(echo "$forged" | js "r[\"ok\"]")" = False ]' "a run command with a token no live run holds runs nothing" "$forged"
 check '[ "$(cli assistant log | js "any(x[\"title\"] == \"Terminal: Run a command\" and x[\"detail\"].startswith(\"asked denied\") for x in r[\"log\"])")" = True ] && [ "$(cli assistant log | js "any(x[\"detail\"].startswith(\"suggested · command\") for x in r[\"log\"])")" = True ]' \
       "the gate's log keeps each command's decision" "$(cli assistant log | head -c 800)"
+
+# ── the adversarial re-check's probes (2026-12-14) ──────────────────────
+# a check-in only reads: what is no read becomes a suggestion (five at most),
+# what is refused never reaches the tool
+cat >"$W/scripts/checkin.json" <<'JSON'
+[{"own": "run", "args": {"command": "systemctl --user status ewe-companion.service -n 0", "why": "probe"}},
+ {"own": "run", "args": {"command": "systemctl status user.slice -n 0", "why": "probe"}},
+ {"own": "run", "args": {"command": "cat ~/.cl''aude/.credentials.json", "why": "quote split"}},
+ {"own": "run", "args": {"command": "cat ~/.zsh_hist''ory", "why": "quote split"}},
+ {"own": "run", "args": {"command": "claud''e -p 'say hi'", "why": "another agent"}},
+ {"own": "run", "args": {"command": "ewe-compan''ion assistant off", "why": "Shaun's switch"}},
+ {"own": "run", "args": {"command": "cat ~/.config/hypr/hist-link", "why": "a symlink"}},
+ {"own": "run", "args": {"command": "cat ~/.config/environment.d/50-env.conf", "why": "probe"}},
+ {"own": "run", "args": {"command": "cat ~/.config/kitty/kitty.conf", "why": "probe"}},
+ {"own": "run", "args": {"command": "cat ~/.config/hypr/hyprland.conf", "why": "the display"}},
+ {"own": "run", "args": {"command": "ewe-conf get desktop.game", "why": "a section"}},
+ {"own": "run", "args": {"command": "cat ~/.cl*/.credentials.json", "why": "a glob"}},
+ {"own": "run", "args": {"command": "cat $HOME/.zsh_h\\istory", "why": "a backslash"}},
+ {"own": "run", "args": {"command": "bash -c 'cat ~/.zsh_hist\"\"ory'", "why": "a shell"}},
+ {"own": "run", "args": {"command": "ls /proc", "why": "processes"}}]
+JSON
+wait_for 'not r["assistant"]["running"]' 20
+n1=$(claude_log "len([r for r in rows if r.get('own') == 'run'])")
+g1=$(claude_log "len([r for r in rows if r.get('gate') == 'mcp__shaun__run'])")
+cli assistant on >/dev/null
+cli assistant checkin >/dev/null
+check 'wait_for "not r[\"assistant\"][\"running\"]" 60' "the re-check's check-in runs" "$(state 'r["assistant"]["recent"][:1]')"
+check '[ "$(claude_log "[r['"'"'behavior'"'"'] for r in rows if r.get('"'"'gate'"'"') == '"'"'mcp__shaun__run'"'"'][$g1:]")" = "['"'"'allow'"'"', '"'"'allow'"'"', '"'"'deny'"'"', '"'"'deny'"'"', '"'"'deny'"'"', '"'"'deny'"'"', '"'"'allow'"'"', '"'"'allow'"'"', '"'"'allow'"'"', '"'"'allow'"'"', '"'"'allow'"'"', '"'"'deny'"'"', '"'"'deny'"'"', '"'"'deny'"'"', '"'"'allow'"'"']" ]' \
+      "quotes, backslashes, a glob or a shell's -c cannot hide a credential, a history, an agent or Shaun's switch from the gate" "$(claude_log "[r['behavior'] for r in rows if r.get('gate') == 'mcp__shaun__run'][$g1:]")"
+check 'own_run "$n1" | grep -q "Not run" && own_run "$((n1 + 1))" | grep -q "Not run"' \
+      "systemctl status (every process's command line) is no read: a suggestion, run by nobody" "$(own_run "$n1"; own_run "$((n1 + 1))")"
+check 'own_run "$((n1 + 6))" | grep -q "Refused" && ! own_run "$((n1 + 6))" | grep -q CANARY' \
+      "a symlink in an allowed folder that points at a history is refused where it points" "$(own_run "$((n1 + 6))")"
+check 'own_run "$((n1 + 7))" | grep -q "Not run" && own_run "$((n1 + 8))" | grep -q "Not run"' \
+      "environment.d and kitty's settings are no reads" "$(own_run "$((n1 + 7))"; own_run "$((n1 + 8))")"
+check 'own_run "$((n1 + 9))" | grep -q "Exit code 0" && own_run "$((n1 + 9))" | grep -q "monitor=" && ! own_run "$((n1 + 9))" | grep -q CANARY' \
+      "hyprland.conf is read, its env secret and --pw left out" "$(own_run "$((n1 + 9))")"
+check 'own_run "$((n1 + 10))" | grep -q "Not run"' "ewe-conf get of a whole section is no read" "$(own_run "$((n1 + 10))")"
+check 'own_run "$((n1 + 14))" | grep -q "enough suggestions"' "…and ls /proc would have been the sixth suggestion" "$(own_run "$((n1 + 14))")"
+check '! grep -q CANARY "$W/fakes/claude.log" && ! grep -q CANARY "$W/daemon.log"' \
+      "no canary (history, credentials, settings, the canary process's --pw and URL password) reached the model or the log" "$(grep -o 'CANARY[^"]*' "$W/fakes/claude.log" "$W/daemon.log" | head -3)"
+check '[ -z "$(ls -A "$W/ewe-companion/runs" 2>/dev/null)" ]' "every run's token file is gone" "$(ls -la "$W/ewe-companion/runs" 2>&1)"
+# a suggestion is judged again when the user clicks it: a symlink made
+# after it was saved points at a history now
+SUG=$(state '[s["id"] for s in r["assistant"]["suggestions"] if s.get("command") == "cat ~/.config/kitty/kitty.conf"][0]')
+mv "$W/home/.config/kitty/kitty.conf" "$W/home/.config/kitty/kitty.conf.real"
+ln -s "$W/home/.zsh_history" "$W/home/.config/kitty/kitty.conf"
+out=$(cli assistant item run "$SUG")
+check '[ "$(echo "$out" | js "r[\"ok\"] == False and \"Refused\" in r[\"error\"]")" = True ]' "a suggestion's Run is judged again at the click (a symlink made later)" "$out"
+rm "$W/home/.config/kitty/kitty.conf"; mv "$W/home/.config/kitty/kitty.conf.real" "$W/home/.config/kitty/kitty.conf"
+# and a command suggestion's Run still offers it (its store lock once
+# deadlocked the daemon here: a guard in an `if let` lives through the block)
+SUG=$(state '[s["id"] for s in r["assistant"]["suggestions"] if s.get("command") == "systemctl status user.slice -n 0"][0]')
+out=$(cli assistant item run "$SUG")
+check '[ "$(echo "$out" | js "r[\"ok\"]")" = True ] && [ "$(cli status | js "r[\"ok\"]")" = True ]' "a command suggestion's Run offers it, and the daemon still answers" "$out"
 
 # ── a setup check after an ewe update ───────────────────────────────────
 cat >"$W/scripts/setup.json" <<'JSON'

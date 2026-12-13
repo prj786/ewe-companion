@@ -8,18 +8,25 @@
 //! one looks for what secrets look like:
 //!
 //! - **an assignment of a secret**: a name that ends in password, passwd,
-//!   passphrase, token, secret, psk, apikey, `_key`, credential, cookie,
-//!   authorization … (or is `pass`, `pwd`, `pin`, `otp`, `auth`, `bearer`),
-//!   then `:` or `=` and a value, quoted or not, anywhere in the line
-//!   (`export PGPASSWORD=…`, `{"accessToken":"…"}`, rclone's `pass = …`):
-//!   the whole line goes;
-//! - **a secret's flag**: the value after `--token`, `--password`,
-//!   `--secret`, `--api-key` …, and mysql's or sshpass's `-p…`;
+//!   passphrase, token, secret, psk, apikey, `_key`, `_pass`, `_pw`, `_pwd`,
+//!   credential, cookie, authorization … (or is `pass`, `pw`, `pwd`, `pin`,
+//!   `otp`, `auth`, `bearer`), then a value: after `:`, `=` or `,`
+//!   (`export PGPASSWORD=…`, `{"accessToken":"…"}`, rclone's `pass = …`,
+//!   Hyprland's `env = SMTP_PASS,…`), or after a space when the value is
+//!   quoted or the name is a config key (`remote_control_password "…"`,
+//!   `smtp_pass …`): the whole line goes;
+//! - **a secret's flag**: the value after `--token`, `--password`, `--pw`,
+//!   `--pass`, `--secret`, `--api-key` … (a word apart, after `=`, or inside
+//!   JSON), and mysql's or sshpass's `-p…`;
+//! - **a URL's password** (`scheme://user:password@host`) and the value
+//!   after `Basic` or `Bearer`;
 //! - **a token by its shape**, in any piece of a word split at punctuation
-//!   (so inside JSON and `KEY=value` too): a maker's prefix (`ghp_`,
-//!   `github_pat_`, `glpat-`, `sk-…`, `xoxb-`, `AKIA…`, `AIza…`, `ya29.`),
-//!   a JWT `eyJ….….…`, or a long random-looking word (20 characters or
-//!   more, mixed upper and lower case and digits);
+//!   (so inside JSON and `KEY=value` too) and again at `/` and `@`: a
+//!   maker's prefix (`ghp_`, `github_pat_`, `glpat-`, `sk-…`, `xoxb-`,
+//!   `AKIA…`, `ASIA…`, `AIza…`, `ya29.`), a JWT `eyJ….….…`, a long
+//!   random-looking word (20 characters or more, mixed upper and lower case
+//!   and digits), or 32 hex digits or more right after a quote (a run's
+//!   token in a JSON command line);
 //! - **a card number**: 13 to 19 digits that pass the Luhn check.
 
 /// A name ending in one of these, then `:` or `=` and a value: a secret.
@@ -41,10 +48,19 @@ const SECRET_SUFFIXES: &[&str] = &[
     "cookie",
     "authorization",
     "psk",
+    "_pass",
+    "-pass",
+    ".pass",
+    "_pw",
+    "-pw",
+    "_pwd",
+    "-pwd",
 ];
 
 /// Names that are a secret's whole name.
-const SECRET_NAMES: &[&str] = &["pass", "pwd", "pin", "otp", "auth", "bearer", "session"];
+const SECRET_NAMES: &[&str] = &[
+    "pass", "pw", "pwd", "passwd", "pin", "otp", "auth", "bearer", "session",
+];
 
 /// Flags whose value is a secret.
 const SECRET_FLAGS: &[&str] = &[
@@ -57,6 +73,10 @@ const SECRET_FLAGS: &[&str] = &[
     "--auth",
     "--access-token",
     "--client-secret",
+    "--pw",
+    "--pwd",
+    "--pass",
+    "--passphrase",
 ];
 
 const PREFIXES: &[&str] = &[
@@ -178,14 +198,19 @@ fn cards(line: &str) -> String {
     out
 }
 
-/// A name that holds a secret: `PGPASSWORD`, `accessToken`, `pass`.
+/// A name that holds a secret: `PGPASSWORD`, `accessToken`, `pass`,
+/// `SMTP_PASS`, `dbPass`.
 fn secret_name(name: &str) -> bool {
     let n = name.to_lowercase();
-    SECRET_NAMES.contains(&n.as_str()) || SECRET_SUFFIXES.iter().any(|s| n.ends_with(s))
+    SECRET_NAMES.contains(&n.as_str())
+        || SECRET_SUFFIXES.iter().any(|s| n.ends_with(s))
+        || (name.len() > 4 && ["Pass", "Pw", "Pwd"].iter().any(|s| name.ends_with(s)))
 }
 
 /// A line that assigns a secret: a secret's name, then (past spaces and
-/// quotes) `:` or `=`, then a value of three characters or more.
+/// quotes) `:`, `=` or `,`, then a value of three characters or more; or,
+/// for a config key (`smtp_pass`, `remote_control_password`) or a quoted
+/// value, the value after the space.
 fn assigns_secret(line: &str) -> bool {
     let b: Vec<char> = line.chars().collect();
     let ident = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.';
@@ -200,15 +225,31 @@ fn assigns_secret(line: &str) -> bool {
             i += 1;
         }
         let name: String = b[start..i].iter().collect();
-        if !secret_name(name.trim_matches(['-', '.'])) {
+        let name = name.trim_matches(['-', '.']);
+        if !secret_name(name) {
             continue;
         }
+        // a config key (`smtp_pass`), not a word of a sentence
+        let key = name.contains(['_', '-']);
         let mut j = i;
         while j < b.len() && matches!(b[j], ' ' | '\t' | '"' | '\'') {
             j += 1;
         }
-        if j < b.len() && (b[j] == ':' || b[j] == '=') {
-            let value: String = b[j + 1..]
+        let gap: String = b[i..j].iter().collect();
+        let spaced = gap.contains([' ', '\t']);
+        let quoted = gap.contains(['"', '\'']);
+        let from = if j < b.len() && matches!(b[j], ':' | '=') {
+            Some(j + 1)
+        } else if j < b.len() && b[j] == ',' && (key || quoted) {
+            // Hyprland's `env = SMTP_PASS,…`, a call's ("SMTP_PASS", "…")
+            Some(j + 1)
+        } else if j < b.len() && spaced && (key || gap.ends_with(['"', '\''])) {
+            Some(j)
+        } else {
+            None
+        };
+        if let Some(from) = from {
+            let value: String = b[from..]
                 .iter()
                 .collect::<String>()
                 .trim_start_matches([' ', '\t', '"', '\'', '='])
@@ -223,28 +264,86 @@ fn assigns_secret(line: &str) -> bool {
     false
 }
 
-/// A word with every secret-looking piece in it dotted.
+/// 32 hex digits or more: a run's token, a key.
+fn long_hex(p: &str) -> bool {
+    p.len() >= 32 && p.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// One piece, dotted when it looks like a secret; a piece with `/` or `@`
+/// in it (a path, a URL, an address) is looked at in parts too.
+fn dot_piece(piece: &str, after_quote: bool, after_flag: bool, out: &mut String) {
+    if piece.is_empty() {
+        return;
+    }
+    if secret_word(piece) || (after_quote && long_hex(piece)) || (after_flag && piece.len() >= 3) {
+        out.push_str("••••");
+        return;
+    }
+    if !piece.contains(['/', '@']) {
+        out.push_str(piece);
+        return;
+    }
+    let mut part = String::new();
+    for c in piece.chars() {
+        if c == '/' || c == '@' {
+            if secret_word(&part) {
+                out.push_str("••••");
+            } else {
+                out.push_str(&part);
+            }
+            part.clear();
+            out.push(c);
+        } else {
+            part.push(c);
+        }
+    }
+    if secret_word(&part) {
+        out.push_str("••••");
+    } else {
+        out.push_str(&part);
+    }
+}
+
+/// A word with every secret-looking piece in it dotted (and, inside JSON
+/// or after `=`, the piece after a secret's flag).
 fn dot_pieces(w: &str) -> String {
     let mut out = String::with_capacity(w.len());
     let mut piece = String::new();
-    let flush = |piece: &mut String, out: &mut String| {
-        if secret_word(piece) {
-            out.push_str("••••");
-        } else {
-            out.push_str(piece);
-        }
-        piece.clear();
-    };
+    let mut after_quote = false;
+    let mut after_flag = false;
+    let mut flag_seen = false;
     for c in w.chars() {
         if is_punct(c) {
-            flush(&mut piece, &mut out);
+            if !piece.is_empty() {
+                flag_seen = SECRET_FLAGS.contains(&piece.to_lowercase().as_str());
+                dot_piece(&piece, after_quote, after_flag, &mut out);
+                after_flag = false;
+                piece.clear();
+            }
+            if flag_seen && c != '"' && c != '\'' && c != ',' && c != '=' && c != ':' {
+                flag_seen = false;
+            }
+            after_flag |= flag_seen;
+            after_quote = c == '"' || c == '\'';
             out.push(c);
         } else {
+            if piece.is_empty() {
+                flag_seen = false;
+            }
             piece.push(c);
         }
     }
-    flush(&mut piece, &mut out);
+    dot_piece(&piece, after_quote, after_flag, &mut out);
     out
+}
+
+/// A URL's password dotted: `scheme://user:password@host`.
+fn url_passwords(l: &str) -> std::borrow::Cow<'_, str> {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let re = RE.get_or_init(|| {
+        regex::Regex::new(r"(?i)\b([a-z][a-z0-9+.\-]*://[^\s/@:]*):([^\s/@]+)@").expect("regex")
+    });
+    re.replace_all(l, "$1:••••@")
 }
 
 /// One line of output, safe to show and to tell: a secret assignment left
@@ -254,6 +353,7 @@ pub fn line(l: &str) -> String {
     if assigns_secret(l) {
         return "(a line that looked like a secret was left out)".into();
     }
+    let l = url_passwords(l);
     let words: Vec<&str> = l.split(' ').collect();
     let low: Vec<String> = words
         .iter()
@@ -272,6 +372,17 @@ pub fn line(l: &str) -> String {
             continue;
         }
         let lw = low[i].as_str();
+        // `Authorization: Basic …`, `Bearer …`: the value after it
+        let last = lw.rsplit(|c: char| is_punct(c)).next().unwrap_or(lw);
+        if (last == "basic" || last == "bearer")
+            && words
+                .get(i + 1)
+                .is_some_and(|n| n.trim_matches(is_punct).len() >= 8)
+        {
+            out.push(w.to_string());
+            dot_next = true;
+            continue;
+        }
         if SECRET_FLAGS.contains(&lw) || (p_flag && lw == "-p") {
             out.push(w.to_string());
             dot_next = true;
@@ -370,5 +481,59 @@ mod tests {
             line("sshpass -p 'S3cret' ssh host"),
             "sshpass -p •••• ssh host"
         );
+    }
+
+    #[test]
+    fn the_recheck_finds_are_dotted_or_left_out() {
+        // the adversarial re-check's canary files (2026-12-14): each line
+        // either goes whole or keeps no canary
+        let lines = [
+            "SMTP_PASS=CANARY_smtp_pass_4",
+            "DB_PW=CANARY-db-pw-5",
+            "NEXTCLOUD_APP_PASSWORD=CANARY-nc-6",
+            "RESTIC_REPO=s3:https://AKIAQWERTYUIOP12:CANARYs3secret7@host/b",
+            "MY_SERVICE_AUTH_HEADER=Basic Q0FOQVJZOmh1bnRlcjI=",
+            r#"remote_control_password "CANARYkittyRC" ls send-text"#,
+            "env = SMTP_PASS,CANARY_hunter2_smtp",
+            "exec-once = mysync --pw CANARY_syncpw_3 --login bob",
+            r#"hl.env("SMTP_PASS", "CANARY_lua_8")"#,
+            "smtp_pass CANARY_plain_9",
+            "dbPass: CANARY_camel_10",
+            "Authorization: Basic Q0FOQVJZOmh1bnRlcjI=",
+            "curl -H 'Authorization: Bearer CANARYbearer11xyz' x",
+            "mysync --pass=CANARY_12 x",
+            "postgres://bob:CANARY_pg_13@db.local/x",
+            "//server/share /mnt cifs username=bob,password=CANARY_14 0 0",
+            // a run's token in Claude Code's --mcp-config, as `systemctl
+            // status` printed it
+            r#"└─4242 claude -p --mcp-config {"mcpServers":{"shaun":{"type":"stdio","command":"ewe-companion","args":["mcp","--token","0123456789abcdef0123456789abcdef"]}}}"#,
+            r#"{"token":"0123456789abcdef0123456789abcdef"}"#,
+            r#"x '0123456789abcdef0123456789abcdef'"#,
+            "python3 -c pass --pw CANARY_15 https://u:CANARY_16@h/",
+        ];
+        for l in lines {
+            let r = line(l);
+            assert!(
+                !r.contains("CANARY") && !r.contains("0123456789abcdef0123456789abcdef"),
+                "{l} -> {r}"
+            );
+            assert!(
+                !r.contains("Q0FOQVJZOmh1bnRlcjI") && !r.contains("AKIAQWERTYUIOP12"),
+                "{l} -> {r}"
+            );
+        }
+        // what must still pass
+        for l in [
+            "Failed to refresh token, retrying",
+            "Enter the password below",
+            "Started systemd-ask-password-wall.path - Forward Password Requests to Wall.",
+            "commit 9f2c1e0b7a6d5c4b3a2918f7e6d5c4b3a2918f7e",
+            "pass the salt",
+            "https://github.com/prj786/ewe-companion",
+            "monitor=,preferred,auto,1",
+            "font_size 11",
+        ] {
+            assert_eq!(line(l), l, "{l}");
+        }
     }
 }

@@ -142,9 +142,13 @@ RFC-007's rules, in code:
   No shell of its own and no file tools: commands go only through Shaun's
   `mcp__shaun__run` (0.5, `assistant::run_tool`), where a read from
   `core/inspect.rs`'s allowlist runs as argv with no shell inside
-  bubblewrap (`jobs::run_read`), anything else is a card with the exact
-  command and its resolved folder (never Always), and keys, histories,
-  credentials, Shaun's own switches and other agents are refused outright. None of the user's
+  bubblewrap (`jobs::run_read`: no `/run`, no network, its own `/dev` and
+  process ids; a program that needs a service gets that one socket back),
+  anything else is a card with the exact command and its resolved folder
+  (never Always), and keys, histories, credentials, Shaun's own switches and
+  other agents are refused outright, judged as a shell would read the
+  command and where its paths really point. The run's token is on no
+  command line (`mcp --token-file`). None of the user's
   Claude Code setup. Its switches come from the
   user's words, the island or the CLI, never from the catalog a model calls
   (`a_model_can_never_reach_the_assistant`).
@@ -169,7 +173,7 @@ a tab) becomes a proposal too.
 
 ```sh
 cargo build                                   # debug: target/debug/ewe-companion{,d}
-cargo test                                    # core 166, daemon 94, cli 2 unit tests (the sandbox
+cargo test                                    # core 171, daemon 96, cli 2 unit tests (the sandbox
                                               #   tests need a working bwrap: CI installs it)
 cargo clippy --all-targets -- -D warnings     # CI runs it with --locked
 cargo fmt --all --check
@@ -184,12 +188,14 @@ tests/brain.sh                                # 28 checks: streaming, look-ups (
                                               #   lines, memory in the notes, Claude Code
                                               #   lean and warm (a fake claude)
 tests/relay-failsafe.sh                       # 26 checks: the hook relay's fail-safes
-tests/assistant.sh                            # 116 checks: the Assistant's gate before every tool
+tests/assistant.sh                            # 132 checks: the Assistant's gate before every tool
                                               #   call (a fake claude starts the real `mcp`),
                                               #   cards, Always for drafts only, the kill switch,
                                               #   forged tokens, no content in logs; its terminal
                                               #   (reads, suggestions, command cards, sudo, Off);
-                                              #   the security review's probes; a setup check after
+                                              #   the security review's and its re-check's probes
+                                              #   (the token on no command line, quotes, globs,
+                                              #   symlinks, settings secrets); a setup check after
                                               #   an ewe update (no connectors, none at 90 %)
 tests/advisor.sh                              # 72 checks: "What you can do" (the setup ideas: when,
                                               #   Do it with Undo, Not now, never, the version) and
@@ -246,9 +252,14 @@ crates/core/            companion-core: pure code, no I/O, every rule unit-teste
   src/shell.rs          assess(cmd): Fine, Risky(why) or Refused(why), plus "needs a terminal"
   src/inspect.rs        the Assistant's read-only allowlist: split (argv stages, no shell), by_spec
                         (getopt to the letter: a long option's value only after `=`), read_only → Read
-                        {stages, files}, path_allowed / real_path_allowed, network_capable, auto_allowed,
-                        assistant_refuses (keys, histories, credentials, Shaun, agents), CONFIG_OK
-  src/redact.rs         secrets out of command output: token shapes, `secret: value` lines, Luhn cards
+                        {stages, files, profile} (a service's argv rebuilt: systemctl, hyprctl, ewe-conf),
+                        Profile (what the sandbox gives back), path_allowed / real_path_allowed (ETC_FILES,
+                        ETC_DIRS, CONFIG_OK), EWE_CONF_KEYS, network_capable, auto_allowed;
+                        assistant_refuses_in (keys, histories, credentials, Shaun, agents: shell_words
+                        reads quotes, `~`, `$HOME`; could_be_secret judges globs and `$X`), command_paths
+  src/redact.rs         secrets out of command output: token shapes (in paths and URLs too), `secret:
+                        value` / `NAME,value` / `key "value"` lines, secret flags, URL passwords, Basic
+                        and Bearer, quoted long hex, Luhn cards
   src/advisor.rs        "What you can do": Facts, the rules (ideas), Act (conf · settings · command · call),
                         ADVICE_KEYS / ADVICE_CALLS, displays_of (hyprctl), the chat's words
   src/assistant.rs      the Assistant's pure half: effect() (read · private · outward, danger), classify()
@@ -307,7 +318,7 @@ crates/daemon/          ewe-companiond (tokio)
   src/jobs.rs           watched commands: a proposal's Run (its own process group, 8 s then a job, 30 min,
                         Stop), a watched terminal (`script -O log -I in`, exit file, pid; scrub_typed),
                         clean_lines, hand_to_user (a run's end), the Assistant's reads in bubblewrap
-                        (sandbox, sandbox_argv, run_read), the sweeper (3 h)
+                        (sandbox, needs: one socket per Profile, sandbox_argv, run_read), the sweeper (3 h)
   src/advisor.rs        the setup ideas: gather (ewe-game, ewe-power, hyprctl, /sys, fwupd, Safe, ewe-conf),
                         check (after start, install, update; on demand), do_it (ewe-conf with Undo, a page,
                         a proposal), the setup run, facts_for_model, the Assistant's suggest
@@ -317,7 +328,7 @@ crates/cli/             ewe-companion (std-only: it starts in milliseconds)
   src/verbs.rs          status, say, history, sessions, jump, ask, key, agents, debug …
   src/hook.rs           the hook relay: Claude Code stdin → daemon → Claude's JSON, or nothing
   src/statusline.rs     forwards rate_limits for the plan-usage bars, then runs your old status line
-  src/mcp.rs            `mcp --token`: the Assistant run's MCP server (approve · facts · suggest · run ·
+  src/mcp.rs            `mcp --token-file`: the Assistant run's MCP server (approve · facts · suggest · run ·
                         job), a thread per tools/call; no daemon → approve denies, run runs nothing
   src/client.rs         connect within a budget, check the peer uid, one line out, one back
 knowledge/              the pack (Markdown, compiled in): primer.md + apps, howto, keys, fix, safe, browser, cli,
@@ -531,6 +542,10 @@ edits need the release build (the pack is compiled in).
   `hub.store().list().into_iter().filter(|t| hub.store().remove(..))`
   locks the store twice on one thread: the timer scheduler deadlocked the
   daemon the first time a timer fired. Take the list into a `let` first.
+  The same in an `if let`: its scrutinee's guard lives through the whole
+  block (edition 2024 too), so `if let Some(c) = hub.store().items_open()…
+  { hub.store().item_close(..) }` deadlocked the daemon on a command
+  suggestion's Run (found by the re-check's test, 2026-12-14).
 - **`claude -p` brings the user's whole Claude Code along** unless told
   not to: `--system-prompt` and `--tools ""` still load their plugins,
   skills, MCP servers and settings (~94k tokens, 7.5 s for "2+2" on the
@@ -642,7 +657,32 @@ edits need the release build (the pack is compiled in).
   tools are exact (tool, arguments) pairs, each read in its source.
 - **`systemctl --user` needs the host's process ids in bwrap** (the user
   manager checks who asks: "No data available" under `--unshare-pid`); every
-  other read gets its own pid namespace.
+  other read gets its own pid namespace. So its argv is rebuilt by Shaun
+  from the parsed verb, unit and properties, never the model's words.
+- **Command lines carry tokens** (the adversarial re-check, 2026-12-14):
+  `systemctl --user status <unit> -n 0` printed Claude Code's whole
+  `--mcp-config` JSON with the run's token, and `systemctl status
+  user.slice` 145 processes' command lines (a `--pw`, a URL password).
+  `status`, `loginctl`, `ps` and `/proc/<pid>` are no reads; the token
+  lives in a 0600 file (`mcp --token-file`), never on a command line; and
+  32+ hex after a quote is dotted out.
+- **A sandbox with `/run` is no sandbox** (same re-check): DNS answered
+  through `/run/systemd/resolve`, the passed `DBUS_SESSION_BUS_ADDRESS`
+  let `busctl --user … StartTransientUnit` run a program outside bwrap, and
+  Hyprland's and Shaun's sockets answered. `/run` is an empty tmpfs now,
+  `/dev` the sandbox's own, the bus/Wayland/Hyprland variables gone, and a
+  program that needs a service gets that one socket back (`jobs::needs`).
+- **Match what a shell reads, not what was typed** (same re-check):
+  `cat ~/.cl''aude/.credentials.json`, `claud''e` and `ewe-compan''ion`
+  beat a raw-text refusal, and a symlink in `~/.config/hypr` pointed at a
+  history. `assistant_refuses_in` reads the command as a shell would (and
+  again inside `bash -c '…'`), judges globs and `$X` by what they could
+  become, and the daemon follows every path through symlinks.
+- **Settings folders hold secrets too:** kitty's `remote_control_password`,
+  environment.d's `SMTP_PASS=`, Hyprland's `env = SMTP_PASS,…` and an
+  `exec-once … --pw …`. kitty and environment.d are no reads; redact.rs
+  knows `_pass`, `_pw`, `NAME,value`, `key "value"`, `--pw`, URL passwords
+  and `Basic …`.
 - **`script -I` logs what is typed, its header too:** the input log starts
   with "Script started on …"; `typed_lines` skips it. Every typed line is
   taken out of the output (`scrub_typed`), so a password typed ahead of a

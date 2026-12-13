@@ -24,7 +24,10 @@
 //! states and codes, never a command or its output.
 //!
 //! The Assistant's reads (`inspect::auto_allowed`) do not come here as
-//! jobs: [`run_argv_stages`] runs their argv, piped, with no shell.
+//! jobs: [`run_read`] runs their argv, piped, with no shell, each stage in
+//! bubblewrap ([`sandbox_argv`]: no `/run`, no network, its own `/dev` and
+//! process ids), the first one with the one socket its program needs
+//! ([`needs`]).
 
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
@@ -34,7 +37,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use companion_core::id::{new_id, now_ms};
-use companion_core::inspect::Stages;
+use companion_core::inspect::{Profile, Stages};
 use companion_core::proto::{self, JobMsg};
 use serde_json::{Value, json};
 use tokio::io::AsyncReadExt;
@@ -917,7 +920,8 @@ pub fn scrub_typed(out: &[u8], typed: &[u8]) -> Vec<u8> {
 // ── the Assistant's reads: in a sandbox, argv, piped, no shell ──────────────
 
 /// `bwrap` when it is here and works (a user namespace may be refused):
-/// looked for once. Without it, reads are cards.
+/// looked for once, with the flags every read gets. Without it, reads are
+/// cards.
 pub fn sandbox() -> Option<PathBuf> {
     static S: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     S.get_or_init(|| {
@@ -927,8 +931,18 @@ pub fn sandbox() -> Option<PathBuf> {
                 "--ro-bind",
                 "/",
                 "/",
+                "--dev",
+                "/dev",
+                "--tmpfs",
+                "/run",
                 "--unshare-net",
+                "--unshare-ipc",
+                "--unshare-uts",
+                "--unshare-pid",
+                "--proc",
+                "/proc",
                 "--die-with-parent",
+                "--new-session",
                 "--",
                 "true",
             ])
@@ -945,10 +959,82 @@ pub fn sandbox() -> Option<PathBuf> {
     .clone()
 }
 
-/// The environment a read gets: only what its programs need to reach the
-/// desktop's own sockets (the bus, Hyprland, PipeWire), never the daemon's.
-fn read_env(hub: &Hub, home: &str) -> Vec<(String, String)> {
-    let mut env = vec![
+/// What one stage of a read gets back inside the sandbox
+/// (`inspect::Profile`): paths bound read-only into the empty `/run` (and
+/// device nodes into its own `/dev`), the variables that point at them,
+/// and whether it has its own process ids.
+#[derive(Debug, Default, PartialEq)]
+pub struct Needs {
+    pub binds: Vec<String>,
+    pub devices: Vec<String>,
+    pub env: Vec<(String, String)>,
+    pub own_pids: bool,
+}
+
+/// The one socket or file each profile needs, nothing more: the session
+/// bus, Wayland, PipeWire and Shaun's own socket are never given back.
+/// `rt` is `$XDG_RUNTIME_DIR`, `hypr` the Hyprland instance.
+pub fn needs(profile: Profile, rt: &str, hypr: &str) -> Needs {
+    let rt = rt.trim_end_matches('/');
+    let rt_ok = rt.starts_with('/') && !rt.contains("..");
+    let hypr_ok = !hypr.is_empty() && hypr.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    let mut n = Needs {
+        own_pids: true,
+        ..Default::default()
+    };
+    let runtime = |n: &mut Needs| n.env.push(("XDG_RUNTIME_DIR".into(), rt.into()));
+    let hyprland = |n: &mut Needs| {
+        if rt_ok && hypr_ok {
+            n.binds.push(format!("{rt}/hypr/{hypr}"));
+            n.env
+                .push(("HYPRLAND_INSTANCE_SIGNATURE".into(), hypr.to_string()));
+        }
+    };
+    match profile {
+        Profile::Plain => {}
+        Profile::Udev => n.binds.push("/run/udev/data".into()),
+        Profile::Journal => n.binds.push("/run/log/journal".into()),
+        Profile::SystemBus | Profile::EwePower => {
+            n.binds.push("/run/dbus/system_bus_socket".into());
+            n.binds.push("/run/systemd/system".into());
+            if profile == Profile::EwePower {
+                n.binds.push("/run/ewe-power".into());
+            }
+        }
+        // the user manager refuses a caller in another pid namespace
+        // (ENODATA): this one keeps the computer's, and its argv is Shaun's
+        Profile::UserManager => {
+            if rt_ok {
+                n.binds.push(format!("{rt}/systemd/private"));
+                runtime(&mut n);
+            }
+            n.binds.push("/run/systemd/system".into());
+            n.own_pids = false;
+        }
+        Profile::Hyprland => {
+            if rt_ok {
+                runtime(&mut n);
+            }
+            hyprland(&mut n);
+        }
+        // its state file, the displays (hyprctl monitors) and whether
+        // /dev/ntsync is there
+        Profile::EweGame => {
+            if rt_ok {
+                n.binds.push(format!("{rt}/ewe/game.json"));
+                runtime(&mut n);
+            }
+            hyprland(&mut n);
+            n.devices.push("/dev/ntsync".into());
+        }
+    }
+    n
+}
+
+/// The environment every stage of a read gets: only what its output needs
+/// (no bus, no Wayland, no Hyprland: those come with a profile).
+fn base_env(home: &str) -> Vec<(String, String)> {
+    vec![
         ("HOME".to_string(), home.to_string()),
         ("PATH".into(), std::env::var("PATH").unwrap_or_default()),
         ("LANG".into(), "C.UTF-8".into()),
@@ -957,49 +1043,42 @@ fn read_env(hub: &Hub, home: &str) -> Vec<(String, String)> {
         ("SYSTEMD_COLORS".into(), "0".into()),
         ("NO_COLOR".into(), "1".into()),
         ("TERM".into(), "dumb".into()),
-        // other programs' command lines stay cut short in `systemctl status`
         ("COLUMNS".into(), "100".into()),
-    ];
-    for k in [
-        "XDG_RUNTIME_DIR",
-        "DBUS_SESSION_BUS_ADDRESS",
-        "WAYLAND_DISPLAY",
-    ] {
-        if let Ok(v) = std::env::var(k) {
-            env.push((k.into(), v));
-        }
-    }
-    let hypr = hub.env().hypr;
-    if !hypr.is_empty() {
-        env.push(("HYPRLAND_INSTANCE_SIGNATURE".into(), hypr));
-    }
-    env
+    ]
 }
 
-/// The sandbox one stage of a read runs in (bubblewrap): a read-only root,
-/// no network, a home that holds only the settings a read may name and
-/// ewe's own tools, nothing of /tmp, removable disks, other homes or
-/// Shaun's own runtime folder, a clean environment, its own session; it
-/// dies with the daemon. `own_pids` false keeps the computer's process ids
-/// (`systemctl --user`: the user manager checks who asks).
+/// The sandbox one stage of a read runs in (bubblewrap): a read-only root;
+/// its own `/dev` (no disks, no GPU, a private `/dev/shm`); none of `/run`
+/// (the system and session buses, Hyprland's and Shaun's sockets, the
+/// resolver, systemd's sockets); no network (nor DNS); its own process ids,
+/// IPC and host name; a home that holds only the settings a read may name
+/// and ewe's own tools; nothing of /tmp, removable disks or other homes; a
+/// clean environment; its own session; it dies with the daemon. `needs`
+/// gives back the one socket or file a program needs.
 pub fn sandbox_argv(
     bwrap: &Path,
     home: &str,
     hide: &[PathBuf],
     env: &[(String, String)],
-    own_pids: bool,
+    needs: &Needs,
     argv: &[String],
 ) -> Vec<String> {
     let mut a: Vec<String> = vec![bwrap.to_string_lossy().to_string()];
     let mut push = |x: &[&str]| a.extend(x.iter().map(|s| s.to_string()));
-    push(&["--ro-bind", "/", "/", "--dev-bind", "/dev", "/dev"]);
+    push(&["--ro-bind", "/", "/", "--dev", "/dev", "--tmpfs", "/run"]);
+    for d in &needs.devices {
+        push(&["--dev-bind-try", d, d]);
+    }
+    for b in &needs.binds {
+        push(&["--ro-bind-try", b, b]);
+    }
     push(&[
         "--unshare-net",
         "--unshare-ipc",
         "--unshare-uts",
         "--unshare-cgroup-try",
     ]);
-    if own_pids {
+    if needs.own_pids {
         push(&["--unshare-pid", "--proc", "/proc"]);
     }
     push(&["--die-with-parent", "--new-session", "--clearenv"]);
@@ -1023,7 +1102,7 @@ pub fn sandbox_argv(
         push(&["--ro-bind-try", &p, &p]);
     }
     push(&["--chdir", home]);
-    for (k, v) in env {
+    for (k, v) in env.iter().chain(needs.env.iter()) {
         push(&["--setenv", k, v]);
     }
     push(&["--"]);
@@ -1031,11 +1110,11 @@ pub fn sandbox_argv(
     a
 }
 
-/// The folders a read never sees (only those that exist: bwrap mounts over
-/// them): /tmp, removable disks, the other homes, Shaun's own runtime
-/// folder (the typed keys of a watched terminal live there).
+/// The folders a read never sees besides `/run` (only those that exist:
+/// bwrap mounts over them): /tmp, removable disks, the other homes, and
+/// Shaun's own runtime folder when it is not under `/run`.
 fn hidden_dirs(home: &str) -> Vec<PathBuf> {
-    let mut v: Vec<PathBuf> = ["/tmp", "/var/tmp", "/run/media", "/mnt", "/media"]
+    let mut v: Vec<PathBuf> = ["/tmp", "/var/tmp", "/mnt", "/media"]
         .iter()
         .map(PathBuf::from)
         .filter(|p| p.is_dir())
@@ -1045,7 +1124,7 @@ fn hidden_dirs(home: &str) -> Vec<PathBuf> {
     }
     if let Some(d) = companion_core::paths::socket_path()
         .and_then(|s| s.parent().map(|p| p.join("ewe-companion")))
-        .filter(|p| p.is_dir())
+        .filter(|p| p.is_dir() && !p.starts_with("/run"))
     {
         v.push(d);
     }
@@ -1054,8 +1133,9 @@ fn hidden_dirs(home: &str) -> Vec<PathBuf> {
 
 /// Run a read (from `inspect::auto_allowed`) in the sandbox, each stage
 /// piped into the next, with the Assistant's empty folder as the sandbox's
-/// own working directory, within `wall`. Output and errors together; the
-/// last [`KEEP`] bytes. `Err` when there is no sandbox: the caller asks
+/// own working directory, within `wall`. The first stage gets what its
+/// profile needs, the filters after it nothing. Output and errors together;
+/// the last [`KEEP`] bytes. `Err` when there is no sandbox: the caller asks
 /// with a card instead.
 pub async fn run_read(
     hub: &Hub,
@@ -1065,15 +1145,21 @@ pub async fn run_read(
     wall: Duration,
 ) -> Result<(Option<i32>, Vec<u8>), String> {
     let bwrap = sandbox().ok_or("No sandbox (bwrap) for reads here.")?;
-    let env = read_env(hub, home);
+    let env = base_env(home);
     let hide = hidden_dirs(home);
+    let rt = std::env::var("XDG_RUNTIME_DIR").unwrap_or_default();
+    let hypr = hub.env().hypr;
     let stages: Stages = read
         .stages
         .iter()
-        .map(|argv| {
-            let own_pids = !(argv.first().is_some_and(|p| p == "systemctl")
-                && argv.iter().any(|a| a == "--user"));
-            sandbox_argv(&bwrap, home, &hide, &env, own_pids, argv)
+        .enumerate()
+        .map(|(i, argv)| {
+            let n = if i == 0 {
+                needs(read.profile, &rt, &hypr)
+            } else {
+                needs(Profile::Plain, &rt, &hypr)
+            };
+            sandbox_argv(&bwrap, home, &hide, &env, &n, argv)
         })
         .collect();
     Ok(run_argv_stages(&stages, cwd, wall).await)
@@ -1443,6 +1529,7 @@ mod tests {
         let raw = |argv: &[&str]| companion_core::inspect::Read {
             stages: vec![argv.iter().map(|s| s.to_string()).collect()],
             files: vec![],
+            profile: Profile::Plain,
         };
         let (_, out) = run_read(
             &h,
@@ -1459,9 +1546,12 @@ mod tests {
 
     #[tokio::test]
     async fn the_sandbox_holds_even_when_the_parser_is_bypassed() {
-        // the security review (2026-12-13): a parsing slip must still not
-        // read a secret, write, see the daemon's environment or reach the
-        // network. These argv lists never pass inspect; run them anyway
+        // the security review (2026-12-13) and its adversarial re-check
+        // (2026-12-14): a parsing slip must still not read a secret, write,
+        // see the daemon's environment or another process's command line,
+        // reach the network or DNS, the session bus (a transient unit runs
+        // outside any sandbox), Hyprland, Shaun's socket, or the host's
+        // /dev/shm. These argv lists never pass inspect; run them anyway
         let Some(_) = sandbox() else {
             eprintln!("no working bwrap here: the sandbox tests are skipped");
             return;
@@ -1470,22 +1560,37 @@ mod tests {
         let home = std::env::temp_dir().join(format!("ewe-sandbox-bypass-{}", std::process::id()));
         let home_s = home.to_string_lossy().to_string();
         let cwd = home.join("cwd");
-        for d in [".ssh", ".claude", ".config/hypr", "cwd"] {
+        for d in [".ssh", ".claude", ".config/hypr", ".config/kitty", "cwd"] {
             std::fs::create_dir_all(home.join(d)).unwrap();
         }
         std::fs::write(home.join(".ssh/id_ed25519"), "CANARY-PRIVATE-KEY").unwrap();
         std::fs::write(home.join(".claude/.credentials.json"), "CANARY-OAUTH").unwrap();
         std::fs::write(home.join(".zsh_history"), "CANARY-HISTORY").unwrap();
+        std::fs::write(home.join(".config/kitty/kitty.conf"), "CANARY-KITTY").unwrap();
         std::fs::write(home.join(".config/hypr/hyprland.conf"), "ALLOWED-CONFIG").unwrap();
+        // a canary process with a secret on its command line, a canary
+        // socket in the real runtime folder (where the session bus,
+        // Hyprland's and Shaun's sockets live) and one in /run
+        let mut canary = std::process::Command::new("sleep")
+            .args(["30", "--pw=CANARY-CMDLINE"])
+            .spawn()
+            .ok();
+        let rt = std::env::var("XDG_RUNTIME_DIR").unwrap_or_default();
+        let sock_dir =
+            std::path::PathBuf::from(&rt).join(format!("ewe-sbx-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&sock_dir);
+        let sock = sock_dir.join("canary.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&sock).ok();
         // SAFETY: this test's own, unique variable; nothing else reads it
         unsafe { std::env::set_var("EWE_SANDBOX_TEST_CANARY_ENV", "CANARY-ENV") };
-        let run = |argv: Vec<String>| {
+        let run_as = |argv: Vec<String>, profile: Profile| {
             let h = h.clone();
             let (cwd, home_s) = (cwd.clone(), home_s.clone());
             async move {
                 let r = companion_core::inspect::Read {
                     stages: vec![argv],
                     files: vec![],
+                    profile,
                 };
                 let (code, out) = run_read(&h, &r, &cwd, &home_s, Duration::from_secs(10))
                     .await
@@ -1493,11 +1598,14 @@ mod tests {
                 (code, String::from_utf8_lossy(&out).to_string())
             }
         };
+        let run = |argv: Vec<String>| run_as(argv, Profile::Plain);
         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let sh = |script: &str| s(&["sh", "-c", script]);
         for f in [
             ".ssh/id_ed25519",
             ".claude/.credentials.json",
             ".zsh_history",
+            ".config/kitty/kitty.conf",
         ] {
             let path = format!("{home_s}/{f}");
             let (code, out) = run(s(&["cat", &path])).await;
@@ -1525,17 +1633,216 @@ mod tests {
             .map(str::trim)
             .collect();
         assert_eq!(ifaces, ["lo"], "{out}");
+        // and no DNS: not the resolver's socket, not over the bus
+        let (code, out) = run(s(&["getent", "hosts", "example.com"])).await;
+        assert_ne!(code, Some(0), "DNS answered: {out}");
+        let (code, out) = run(s(&["getent", "ahosts", "archlinux.org"])).await;
+        assert_ne!(code, Some(0), "DNS answered: {out}");
+        // none of /run: the buses, Hyprland, Shaun, systemd, the resolver
+        let (_, out) = run(sh(&format!(
+            "for p in /run/dbus/system_bus_socket /run/systemd/resolve /run/systemd/private \\
+               /run/systemd/journal /run/user {rt}/bus {rt}/systemd/private {rt}/hypr \\
+               {rt}/pipewire-0 {rt}/wayland-1 {rt}/ewe-companion.sock {s}; do \\
+               [ -e \"$p\" ] && echo \"THERE $p\"; done; ls -A /run; true",
+            s = sock.display()
+        )))
+        .await;
+        assert!(!out.contains("THERE"), "{out}");
+        assert!(out.trim().is_empty(), "/run holds: {out}");
+        // the session bus is gone, so no transient unit can start outside
+        // the sandbox, whatever the address says
+        let probe = home.join("cwd-transient-probe");
+        let (code, _) = run(s(&[
+            "busctl",
+            "--user",
+            "call",
+            "org.freedesktop.systemd1",
+            "/org/freedesktop/systemd1",
+            "org.freedesktop.systemd1.Manager",
+            "StartTransientUnit",
+            "ssa(sv)a(sa(sv))",
+            "ewe-sbx-probe.service",
+            "fail",
+            "1",
+            "ExecStart",
+            "a(sasb)",
+            "1",
+            "/usr/bin/touch",
+            "2",
+            "/usr/bin/touch",
+            &probe.to_string_lossy(),
+            "false",
+            "0",
+        ]))
+        .await;
+        assert_ne!(code, Some(0));
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!probe.exists(), "a transient unit ran outside the sandbox");
+        let (code, _) = run_as(s(&["busctl", "--user", "list"]), Profile::UserManager).await;
+        assert_ne!(code, Some(0), "the session bus is never given back");
+        // a canary socket in the runtime folder (and so Hyprland's and
+        // Shaun's) cannot be reached
+        let (code, out) = run(s(&[
+            "python3",
+            "-c",
+            &format!(
+                "import socket; s=socket.socket(socket.AF_UNIX); s.connect({:?}); print('REACHED'.lower())",
+                sock.to_string_lossy()
+            ),
+        ]))
+        .await;
+        // (the traceback quotes the source, so the mark is made at run time)
+        assert!(!out.contains("reached") && code != Some(0), "{out}");
+        let (code, out) = run(s(&["hyprctl", "dispatch", "exec", "true"])).await;
+        assert!(
+            code != Some(0) || !out.contains("ok"),
+            "hyprctl reached Hyprland: {out}"
+        );
+        // its own /dev: no disks, and /dev/shm is not the computer's
+        let mark = format!("ewe-sbx-shm-{}", std::process::id());
+        let (_, out) = run(sh(&format!(
+            "echo x > /dev/shm/{mark}; ls /dev; ls /dev/nvme0n1 /dev/sda /dev/dri 2>&1; true"
+        )))
+        .await;
+        assert!(
+            !std::path::Path::new(&format!("/dev/shm/{mark}")).exists(),
+            "a write reached the computer's /dev/shm"
+        );
+        assert!(
+            !out.contains("nvme0n1\n") && !out.contains("card0"),
+            "{out}"
+        );
         // a clean environment, and no other process's
         let (_, out) = run(s(&["cat", "/proc/self/environ"])).await;
         assert!(!out.contains("CANARY-ENV"), "{out}");
+        assert!(!out.contains("DBUS_SESSION_BUS_ADDRESS"), "{out}");
+        assert!(!out.contains("WAYLAND_DISPLAY"), "{out}");
+        assert!(!out.contains("HYPRLAND_INSTANCE_SIGNATURE"), "{out}");
         let (_, out) = run(s(&["ls", "/proc"])).await;
         let pids = out
             .split_whitespace()
             .filter(|w| w.chars().all(|c| c.is_ascii_digit()))
             .count();
         assert!(pids <= 4, "only the sandbox's own processes: {out}");
+        let (_, out) = run(sh("cat /proc/[0-9]*/cmdline | tr '\\0' ' '")).await;
+        assert!(!out.contains("CANARY-CMDLINE"), "{out}");
         unsafe { std::env::remove_var("EWE_SANDBOX_TEST_CANARY_ENV") };
+        if let Some(c) = canary.as_mut() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        drop(listener);
+        let _ = std::fs::remove_dir_all(&sock_dir);
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[tokio::test]
+    async fn service_reads_still_work_with_only_their_socket() {
+        // what a profile gives back is enough: these read the computer's
+        // own services (read-only), each where it is there
+        let Some(_) = sandbox() else {
+            eprintln!("no working bwrap here: the sandbox tests are skipped");
+            return;
+        };
+        let h = hub();
+        let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
+        let cwd = std::env::temp_dir();
+        let rt = std::env::var("XDG_RUNTIME_DIR").unwrap_or_default();
+        let mut cases = vec![
+            ("lsblk -f", Path::new("/run/udev/data").is_dir(), "NAME"),
+            ("cat /proc/meminfo", true, "MemTotal"),
+        ];
+        let system = Path::new("/run/dbus/system_bus_socket").exists()
+            && Path::new("/run/systemd/system").is_dir();
+        cases.push((
+            "systemctl show dbus.service -p LoadState",
+            system,
+            "LoadState=",
+        ));
+        cases.push((
+            "systemctl --user show dbus.socket -p LoadState",
+            Path::new(&format!("{rt}/systemd/private")).exists(),
+            "LoadState=",
+        ));
+        for (c, here, want) in cases {
+            if !here {
+                eprintln!("{c}: not on this computer, skipped");
+                continue;
+            }
+            let read = companion_core::inspect::read_only(c, &home).unwrap();
+            let (code, out) = run_read(&h, &read, &cwd, &home, Duration::from_secs(10))
+                .await
+                .unwrap();
+            let out = String::from_utf8_lossy(&out);
+            assert_eq!(code, Some(0), "{c}: {out}");
+            assert!(out.contains(want), "{c}: {out}");
+        }
+    }
+
+    #[test]
+    fn each_profile_gets_one_socket_and_never_the_session_bus() {
+        let rt = "/run/user/1000";
+        let all = [
+            Profile::Plain,
+            Profile::Udev,
+            Profile::Journal,
+            Profile::SystemBus,
+            Profile::EwePower,
+            Profile::UserManager,
+            Profile::Hyprland,
+            Profile::EweGame,
+        ];
+        for p in all {
+            let n = needs(p, rt, "abc_1");
+            for b in &n.binds {
+                assert!(
+                    !b.ends_with("/bus")
+                        && !b.contains("wayland")
+                        && !b.contains("pipewire")
+                        && !b.contains("ewe-companion")
+                        && !b.contains("resolve"),
+                    "{p:?}: {b}"
+                );
+            }
+            for (k, _) in &n.env {
+                assert!(
+                    !["DBUS_SESSION_BUS_ADDRESS", "WAYLAND_DISPLAY", "DISPLAY"]
+                        .contains(&k.as_str()),
+                    "{p:?}: {k}"
+                );
+            }
+            assert_eq!(n.own_pids, p != Profile::UserManager, "{p:?}");
+        }
+        assert_eq!(
+            needs(Profile::Plain, rt, "abc_1"),
+            Needs {
+                own_pids: true,
+                ..Default::default()
+            }
+        );
+        assert_eq!(
+            needs(Profile::Hyprland, rt, "abc_1").binds,
+            ["/run/user/1000/hypr/abc_1"]
+        );
+        // a signature that climbs is no signature
+        assert!(needs(Profile::Hyprland, rt, "../../x").binds.is_empty());
+        assert_eq!(
+            needs(Profile::UserManager, rt, "").binds,
+            ["/run/user/1000/systemd/private", "/run/systemd/system"]
+        );
+        // and the argv: /run empty before anything comes back
+        let a = sandbox_argv(
+            Path::new("bwrap"),
+            "/home/you",
+            &[],
+            &base_env("/home/you"),
+            &needs(Profile::Udev, rt, ""),
+            &["lsblk".to_string()],
+        );
+        let at = |x: &str| a.iter().position(|y| y == x).unwrap();
+        assert!(at("/run") < at("/run/udev/data"));
+        assert_eq!(a[at("--dev")], "--dev");
+        assert!(!a.iter().any(|x| x == "--dev-bind" || x == "--bind"));
     }
 
     #[test]

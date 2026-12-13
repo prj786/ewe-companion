@@ -582,15 +582,74 @@ fn cli_path() -> String {
         .unwrap_or_else(|| "ewe-companion".into())
 }
 
+/// How long Claude Code waits for one of Shaun's tools: a card may wait
+/// 30 minutes for the user.
+const TOOL_WAIT_MS: u64 = (core::ASK_WAIT_S + 120) * 1000;
+
+/// The run's MCP config: Shaun's server, given the path of the file that
+/// holds the run's token (never the token itself: a command line is seen by
+/// every process of the user's, and `systemctl status` prints it).
+fn mcp_config(token_file: &std::path::Path) -> Value {
+    json!({"mcpServers": {core::OWN_SERVER: {
+        "type": "stdio", "command": cli_path(),
+        "args": ["mcp", "--token-file", token_file.to_string_lossy()],
+        "timeout": TOOL_WAIT_MS,
+    }}})
+}
+
+/// The runs' private folder: `$XDG_RUNTIME_DIR/ewe-companion/runs` (tmpfs,
+/// 0700, the user's alone; no read's sandbox sees `/run`).
+fn runs_dir() -> Option<std::path::PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let base = companion_core::paths::socket_path()?
+        .parent()?
+        .join("ewe-companion");
+    let d = base.join("runs");
+    for p in [&base, &d] {
+        if std::fs::create_dir(p).is_ok() || p.is_dir() {
+            let _ = std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o700));
+        }
+    }
+    companion_core::paths::dir_is_private(&d).then_some(d)
+}
+
+/// Write a run's token and MCP config (0600, created new) in the runs'
+/// folder: the config's path is all Claude Code's command line carries.
+fn write_run_files(id: &str, token: &str) -> Result<std::path::PathBuf, String> {
+    use std::io::Write as _;
+    use std::os::unix::fs::OpenOptionsExt;
+    let d = runs_dir().ok_or("No private folder for the run's files.")?;
+    let tok = d.join(format!("{id}.token"));
+    let conf = d.join(format!("{id}.json"));
+    let write = |p: &std::path::Path, body: &[u8]| -> std::io::Result<()> {
+        let _ = std::fs::remove_file(p);
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(p)?;
+        f.write_all(body)
+    };
+    write(&tok, token.as_bytes())
+        .and_then(|_| write(&conf, mcp_config(&tok).to_string().as_bytes()))
+        .map_err(|_| "Could not write the run's files.".to_string())?;
+    Ok(conf)
+}
+
+/// A run's files go when it ends.
+fn remove_run_files(id: &str) {
+    if let Some(d) = runs_dir() {
+        let _ = std::fs::remove_file(d.join(format!("{id}.token")));
+        let _ = std::fs::remove_file(d.join(format!("{id}.json")));
+    }
+}
+
 /// `claude` as the Assistant runs it (docs/ASSISTANT.md, security 1–3): no
 /// shell, no files, none of the user's own Claude Code setup, Shaun's gate
-/// for every tool, the connectors that are off taken away.
-fn claude_command(s: &Settings, kind: Kind, token: &str) -> Command {
-    let wait_ms = (core::ASK_WAIT_S + 120) * 1000;
-    let mcp = json!({"mcpServers": {core::OWN_SERVER: {
-        "type": "stdio", "command": cli_path(), "args": ["mcp", "--token", token],
-        "timeout": wait_ms,
-    }}});
+/// for every tool, the connectors that are off taken away. `mcp_config` is
+/// the run's config file ([`write_run_files`]).
+fn claude_command(s: &Settings, kind: Kind, mcp_config: &std::path::Path) -> Command {
+    let wait_ms = TOOL_WAIT_MS;
     let mut c = Command::new("claude");
     c.current_dir(work_dir())
         // our own hooks stay out of the assistant's sessions
@@ -607,7 +666,8 @@ fn claude_command(s: &Settings, kind: Kind, token: &str) -> Command {
         .args(["--tools", "WebSearch,WebFetch"])
         .args(["--permission-mode", "default"])
         .args(["--permission-prompt-tool", core::GATE_TOOL])
-        .args(["--mcp-config", &mcp.to_string()])
+        .arg("--mcp-config")
+        .arg(mcp_config)
         .args(["--max-turns", &core::MAX_TURNS.to_string()])
         .arg("--no-session-persistence")
         .arg("--disable-slash-commands")
@@ -832,6 +892,7 @@ async fn drive(
     // the user allowed it run on as the user's (only Off, Pause or a Stop
     // end them: a `sudo pacman -Syu` never stops mid-way)
     crate::jobs::hand_to_user(&hub, &id);
+    remove_run_files(&id);
     let cards: Vec<String> = {
         let mut l = live(&hub);
         l.runs.remove(&id);
@@ -892,7 +953,8 @@ async fn drive_inner(
         since: &since,
         said: &said,
     });
-    let mut child = claude_command(&s, kind, token)
+    let config = write_run_files(id, token).map_err(Ended::Failed)?;
+    let mut child = claude_command(&s, kind, &config)
         .spawn()
         .map_err(|_| Ended::Failed("Could not start Claude Code.".into()))?;
     let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
@@ -1391,7 +1453,7 @@ fn keep_suggestion(
         return Err("A suggestion needs a request (a task) or a command.".into());
     }
     if !command.is_empty()
-        && let Some(why) = core::refused_command(command)
+        && let Some(why) = refused_anywhere(command, std::path::Path::new(&home_dir()))
     {
         return Err(why);
     }
@@ -1427,6 +1489,44 @@ fn run_tool_wait(hub: &Hub) -> Duration {
         .filter(|_| hub.debug)
         .map(Duration::from_millis)
         .unwrap_or(Duration::from_secs(120))
+}
+
+/// The places a command names, where they really point: a symlink to a
+/// key, a history or Shaun's own files is refused like the place itself
+/// (the adversarial re-check, 2026-12-14). Relative words are taken in
+/// `base` (the folder it would run in), which is judged too.
+pub(crate) fn refused_real_places(command: &str, base: &std::path::Path) -> Option<String> {
+    let home = home_dir();
+    let mut places: Vec<std::path::PathBuf> = vec![base.to_path_buf()];
+    for w in companion_core::inspect::command_paths(command, &home) {
+        let p = std::path::Path::new(&w);
+        places.push(if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            base.join(p)
+        });
+    }
+    for p in places {
+        // nothing there: nothing to follow
+        if std::fs::symlink_metadata(&p).is_err() {
+            continue;
+        }
+        let Ok(real) = std::fs::canonicalize(&p) else {
+            continue;
+        };
+        if let Some(why) =
+            companion_core::inspect::assistant_refuses_in(&real.to_string_lossy(), &home)
+        {
+            return Some(format!("Refused: {why}"));
+        }
+    }
+    None
+}
+
+/// Refused as written or where it points: [`core::refused_command`], then
+/// [`refused_real_places`] in `base`.
+pub(crate) fn refused_anywhere(command: &str, base: &std::path::Path) -> Option<String> {
+    core::refused_command(command).or_else(|| refused_real_places(command, base))
 }
 
 const SECRET_COMMAND: &str =
@@ -1559,12 +1659,15 @@ pub async fn run_tool(hub: &Arc<Hub>, args: &Value) -> Value {
         hub.store().audit(&run, TOOL, "command", "over-budget");
         return json!({"ok": false, "error": format!("That is {} commands, the most for one run.", core::MAX_COMMANDS)});
     }
-    if let Some(no) = core::refused_command(&command) {
+    let home = home_dir();
+    // refused as written, and where its places really point (in the folder
+    // it would run in; the home when that is not there yet)
+    let base = resolve_folder(&folder).unwrap_or_else(|_| std::path::PathBuf::from(&home));
+    if let Some(no) = refused_anywhere(&command, &base) {
         hub.store().audit(&run, TOOL, "command", "refused");
         info!(run = %run, "assistant run tool refused a command");
         return json!({"ok": false, "error": no});
     }
-    let home = home_dir();
     // a read: runs now, in the sandbox (no network, a read-only root, a home
     // with only the settings a read may name), after a second look at every
     // file it opens where it really points. No sandbox: it is a card
@@ -2157,13 +2260,22 @@ pub async fn act(hub: &Arc<Hub>, m: &AssistantMsg) -> Result<String, String> {
                 }
                 // a command: offered with Run, like any proposal (the
                 // assistant may be off: the user runs it, not a model)
-                if let Some(cmd) = hub
+                // (taken out first: a store guard in an `if let` lives
+                // through its block, and the block locks the store again)
+                let command = hub
                     .store()
                     .items_open()
                     .into_iter()
                     .find(|i| i.id == m.id)
-                    .and_then(|i| i.command)
-                {
+                    .and_then(|i| i.command);
+                if let Some(cmd) = command {
+                    // judged again at the click: a symlink may point
+                    // somewhere else by now
+                    if let Some(why) = refused_anywhere(&cmd, std::path::Path::new(&home_dir())) {
+                        hub.store().item_close(&m.id, "refused");
+                        refresh(hub);
+                        return Err(why);
+                    }
                     let it = hub
                         .store()
                         .item_close(&m.id, "done")
@@ -2733,7 +2845,7 @@ mod tests {
     fn the_command_has_no_shell_and_no_files() {
         let mut s = settings(&hub());
         s.connectors.push(("Miro".into(), false));
-        let c = claude_command(&s, Kind::Task, &"a".repeat(32));
+        let c = claude_command(&s, Kind::Task, std::path::Path::new("/run/x/r1.json"));
         let args: Vec<String> = c
             .as_std()
             .get_args()
@@ -2751,10 +2863,17 @@ mod tests {
                 .iter()
                 .any(|a| a.contains("bypass") || a == "--dangerously-skip-permissions")
         );
-        let mcp: Value = serde_json::from_str(&after("--mcp-config")).unwrap();
+        // the token is in no command line: the config is a file, and it
+        // names the token's file
+        assert_eq!(after("--mcp-config"), "/run/x/r1.json");
+        let token = "0123456789abcdef0123456789abcdef";
+        assert!(!args.iter().any(|a| a.contains(token)));
+        let mcp = mcp_config(std::path::Path::new("/run/x/r1.token"));
         assert_eq!(mcp["mcpServers"]["shaun"]["args"][0], "mcp");
+        assert_eq!(mcp["mcpServers"]["shaun"]["args"][1], "--token-file");
+        assert_eq!(mcp["mcpServers"]["shaun"]["args"][2], "/run/x/r1.token");
         // a setup check: every connector taken away, the ones on too
-        let c = claude_command(&s, Kind::Setup, &"a".repeat(32));
+        let c = claude_command(&s, Kind::Setup, std::path::Path::new("/run/x/r2.json"));
         let args: Vec<String> = c
             .as_std()
             .get_args()
