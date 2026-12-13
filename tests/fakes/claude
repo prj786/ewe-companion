@@ -23,10 +23,12 @@ Two more ways Shaun runs it (the Assistant, docs/ASSISTANT.md):
 - With `--permission-prompt-tool`, it is an Assistant run: it starts the MCP
   server its --mcp-config names (Shaun's `ewe-companion mcp`), reads the
   request, and plays a script from $FAKE_ASSISTANT_DIR: `<name>.json` for a
-  request with `[[name]]` in it, else brief.json or checkin.json. Each step
-  is {"tool", "input"} (asked of the gate through `approve`, as Claude Code
-  does before every tool call), {"own": "facts"|"suggest", "args"} (one of
-  Shaun's tools, called as the model would) or {"sleep": s}. The log gets
+  request with `[[name]]` in it, else brief.json, setup.json (a setup
+  check) or checkin.json. Each step is {"tool", "input"} (asked of the gate
+  through `approve`, as Claude Code does before every tool call),
+  {"own": "facts"|"suggest"|"run"|"job", "args"} (one of Shaun's tools,
+  asked of the gate first like any MCP tool, then called as the model
+  would; a denied one logs {"own", "denied": true}) or {"sleep": s}. The log gets
   {"gate", "behavior", "same_input"} and {"own", "error", "text"} lines;
   the result lists each decision, as items with a code in them (so the
   daemon's scrub shows).
@@ -101,7 +103,8 @@ def assistant_run():
         return
     content = json.loads(line)["message"]["content"]
     m = re.search(r"\[\[(\w+)\]\]", content)
-    name = m.group(1) if m else ("brief" if "morning brief" in content else "checkin")
+    name = m.group(1) if m else ("brief" if "morning brief" in content
+                                 else "setup" if "A setup check" in content else "checkin")
     log({"assistant_asked": name, "prompt_head": content.split("\n", 1)[0][:120]})
     with open(os.path.join(os.environ["FAKE_ASSISTANT_DIR"], name + ".json")) as f:
         script = json.load(f)
@@ -112,9 +115,18 @@ def assistant_run():
             time.sleep(step["sleep"])
             continue
         if "own" in step:
+            args = step.get("args", {})
             out({"type": "assistant", "message": {"content": [
-                {"type": "tool_use", "id": f"t{i}", "name": "mcp__shaun__" + step["own"], "input": step.get("args", {})}]}})
-            r = rpc("tools/call", {"name": step["own"], "arguments": step.get("args", {})})
+                {"type": "tool_use", "id": f"t{i}", "name": "mcp__shaun__" + step["own"], "input": args}]}})
+            # Claude Code asks its permission prompt tool before an MCP tool
+            g = rpc("tools/call", {"name": "approve", "arguments": {
+                "tool_name": "mcp__shaun__" + step["own"], "input": args, "tool_use_id": f"t{i}"}})
+            d = json.loads(g["result"]["content"][0]["text"])
+            log({"gate": "mcp__shaun__" + step["own"], "behavior": d["behavior"], "message": d.get("message", "")})
+            if d["behavior"] != "allow":
+                log({"own": step["own"], "error": True, "denied": True, "text": d.get("message", "")})
+                continue
+            r = rpc("tools/call", {"name": step["own"], "arguments": args})
             res = r["result"]
             log({"own": step["own"], "error": bool(res.get("isError")), "text": res["content"][0]["text"][:4000]})
             continue

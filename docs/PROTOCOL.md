@@ -49,8 +49,8 @@ come in `welcome`: `cards`, `peeks`, `sessions`, `jump`, and since 0.3
 | `peek` | `key`, `line`, `level` (`info` · `success` · `warning` · `danger`), `actions: [Action]`, `ttl_ms` (0 = the island's own `peek_seconds`) | one line; the same `key` replaces the line |
 | `card` | a `Card` | followed at once by a `state` that includes it |
 | `card.close` | `id`, `reason` | `answered` · `answered-elsewhere` · `no-ack` · `timeout` · `locked` · `island-gone` · `agent-gone` · `daemon-stopping` |
-| `chat.reply` | `id`, `kind` (`thinking` · `partial` · `answer` · `done` · `error` · `info`), `text`, `undo?` (a token), `command?`, `action?` (`{label, command, args}`), `confirm?` (`{token, command, about, risk, reason, terminal}`), `output?`, `rows?` | `thinking` first, then (0.3, only to islands whose `hello` said `partial`) any number of `partial` replies whose `text` is the answer so far, never an ACTION line, at most one every 80 ms, then the answer under the same `id`. A `partial` is not a message: the island draws it in place and shows no peek for it (a reply that comes later by itself, such as the copy that waited for Safe's unlock, has its own `id` and no `thinking`). `action` is a button under the answer ("Open Settings", "Unlock Safe", a tainted turn's "Do it"); a click sends it back as `command.run`. `confirm` is a proposed shell command: the island shows it exactly, with Run and In terminal (only In terminal when `terminal`), and `reason` in warning ink when `risk` is `danger`; a click sends `confirm.run`. `output` is the last lines a command printed. `rows` is what a command found (see *Rows*) |
-| `do` | `id`, `action`, `args` | what only the shell does: `dnd {on}` · `open {what, page}` · `launch {app, path?, dir?}` · `term {command}` (kitty runs it in the user's shell and stays open) · `screenshot {mode}` · `browse {url}` (ewe-browser when installed, else the default browser) · `browser {bin, args}` (ewe browser's command line: the island runs `bin` + `args` as argv, `bin`'s name must be `ewe-browser`, and answers `data: {reply}`, the last line it printed, parsed; the daemon waits 20 s, since it may start the browser) · `safe_unlock {bin}` (runs `bin unlock --ask`, Safe's own prompt, detached; `bin`'s name must be `ewe-safe`) · `app {bin, args}` (plugin 0.7: one of ewe's own apps with arguments, detached: `bin`'s name must be `ewe-player`, `ewe-files-app` or `ewe-viewer`, `args` is argv: songs or a link for ewe Player, `--select=<path>` or `--open-with=<path>` for ewe Files; an older island answers "The island cannot do app.", and the daemon falls back to `launch` with one argument). The island answers `do.result` within 3 s (`browser`: 20 s). `launch` finds `app` (a desktop id, a name, a program) in the shell's desktop-entry index and answers `data: {name}`, or `ok:false` with `error:"not-found"` |
+| `chat.reply` | `id`, `kind` (`thinking` · `partial` · `answer` · `done` · `error` · `info`), `text`, `undo?` (a token), `command?`, `action?` (`{label, command, args}`), `confirm?` (`{token, command, about, risk, reason, terminal}`), `output?`, `rows?`, `job?` (0.5: the watched command it is about) | `thinking` first, then (0.3, only to islands whose `hello` said `partial`) any number of `partial` replies whose `text` is the answer so far, never an ACTION line, at most one every 80 ms, then the answer under the same `id`. A `partial` is not a message: the island draws it in place and shows no peek for it (a reply that comes later by itself, such as the copy that waited for Safe's unlock, has its own `id` and no `thinking`). `action` is a button under the answer ("Open Settings", "Unlock Safe", a tainted turn's "Do it"); a click sends it back as `command.run`. `confirm` is a proposed shell command: the island shows it exactly, with Run and In terminal (only In terminal when `terminal`), and `reason` in warning ink when `risk` is `danger`; a click sends `confirm.run`. `output` is the last lines a command printed. `rows` is what a command found (see *Rows*) |
+| `do` | `id`, `action`, `args` | what only the shell does: `dnd {on}` · `open {what, page}` · `launch {app, path?, dir?}` · `term {command, watch?}` (kitty runs it in the user's shell and stays open; 0.5: with `watch: {log, exit, pid}`, three paths in the daemon's jobs folder, the island runs it through `script -qfec` into `log`, writes its pid to `pid` and the exit code to `exit` at the end, and answers `data: {watched: true}`; an older island ignores `watch` and answers no data, and the daemon then does not watch) · `screenshot {mode}` · `browse {url}` (ewe-browser when installed, else the default browser) · `browser {bin, args}` (ewe browser's command line: the island runs `bin` + `args` as argv, `bin`'s name must be `ewe-browser`, and answers `data: {reply}`, the last line it printed, parsed; the daemon waits 20 s, since it may start the browser) · `safe_unlock {bin}` (runs `bin unlock --ask`, Safe's own prompt, detached; `bin`'s name must be `ewe-safe`) · `app {bin, args}` (plugin 0.7: one of ewe's own apps with arguments, detached: `bin`'s name must be `ewe-player`, `ewe-files-app` or `ewe-viewer`, `args` is argv: songs or a link for ewe Player, `--select=<path>` or `--open-with=<path>` for ewe Files; an older island answers "The island cannot do app.", and the daemon falls back to `launch` with one argument). The island answers `do.result` within 3 s (`browser`: 20 s). `launch` finds `app` (a desktop id, a name, a program) in the shell's desktop-entry index and answers `data: {name}`, or `ok:false` with `error:"not-found"` |
 
 `presence` is one of `idle`, `working`, `waiting` or `error`. The `state`
 snapshot also carries:
@@ -65,6 +65,76 @@ snapshot also carries:
   `checkin`, `suggestions`, `recent` (`status`: `done` · `failed` ·
   `stopped`), `routines`, `connectors` (`{name, on}`, the display name),
   `rules`. An older daemon sends none: the island then shows no Assistant.
+- `advice` (0.5): "What you can do", the setup ideas (see *Setup ideas*
+  below), or absent from an older daemon;
+- `jobs` (0.5): the commands Shaun watches (see *Jobs* below), `[]` when
+  none.
+
+### Setup ideas (`state.advice`, 0.5)
+
+```json
+{"items": [{"id": "game-level-quiet", "title": "A quieter game mode",
+            "why": "Game mode is set to Ultra, which puts this laptop on the Performance power profile: its fans run loud while you play.",
+            "action": {"kind": "conf", "label": "Set it to Auto", "key": "desktop.game.level", "value": "auto"},
+            "source": "rule"}],
+ "checking": false, "checked_ms": 1797186530651, "version": "0.57.0-beta", "hidden": 0}
+```
+
+- When: a couple of minutes after the daemon first runs with an ewe it has
+  not looked at (the deployed `$EWE_HOME/VERSION`, else
+  `~/.local/share/ewe/VERSION`, against `advised_version` in companion.db),
+  so after an install and after each update; then a look at the version
+  every ten minutes; and on demand. An install's or an update's look ends in
+  a notification with a count only ("Shaun has 4 ideas for this computer").
+- `action.kind`: `conf` (`key`, `value`: `ewe-conf set`, only the keys in
+  `companion_core::advisor::ADVICE_KEYS`; the reply carries Undo to the old
+  value, or `ewe-conf unset`), `settings` (`page`: ewe Settings through the
+  island's `open`), `command` (`command`, `terminal`, `undo?`: a proposal,
+  `chat.reply` `confirm`, run only on Run), `call` (`command`, `args`: one
+  of `ADVICE_CALLS`: `open`, `launch_app`, `disk_usage`, `system_info`).
+- `source`: `rule` (Shaun's) or `assistant` (the Assistant's setup check
+  added it). The Assistant may change a rule's `title` and `why`, never its
+  `action`.
+- `hidden`: how many the user said not to suggest again.
+- The rules (`companion_core::advisor::ideas`, every fact optional):
+  `game-level-quiet`, `game-fps-cap`, `game-fullscreen`, `game-auto`,
+  `power-limits`, `mangohud`, `ntsync`, `charge-limit`,
+  `display-refresh:<connector>`, `disk-full`, `updates`, `firmware`,
+  `safe-setup`, `sync-setup`.
+
+### Jobs (`state.jobs`, 0.5)
+
+```json
+[{"id": "j1a2…", "command": "sudo pacman -Syu", "about": "Update the system", "mode": "terminal",
+  "owner": "you", "status": "running", "code": null, "started_ms": 0, "ended_ms": null,
+  "lines": "(a password prompt)\n:: Synchronizing package databases..."}]
+```
+
+- A proposal's Run that has not ended within 8 s carries on as a job (the
+  reply to `confirm.run` is `kind: info` with `job`); one that ends sooner
+  answers in place, as before, and is no job. A Run job stops after 30
+  minutes.
+- In terminal (`confirm.run` `mode: terminal`) is watched when the island
+  says so (`do term` below): `mode: terminal`, Shaun reads the log the
+  terminal writes and sees the exit code; `status: lost` when the window
+  closed first.
+- `owner`: `you`, or `assistant` (a command its run was allowed: see
+  `docs/ASSISTANT.md` rule 13).
+- `status`: `running` · `done` · `failed` · `stopped` · `timed-out` ·
+  `lost`. `lines`: the last 8, cleaned by the daemon (no colours, `script`'s
+  header gone, a password prompt said as "(a password prompt)" and the line
+  before it left out, anything that looks like a secret dotted out:
+  `companion_core::redact`). A finished job stays listed for half an hour or
+  until dismissed.
+- When a job of the user's ends: a notification with no output and no
+  command ("A command finished"), then a `chat.reply` (`done` or `error`,
+  `output`, `job`, Undo when the proposal had one); a failure, with a
+  model configured, is followed by the model's explanation (the output as
+  `<untrusted source="command output">`), whose ACTION `run_shell` is a
+  proposal and any other ACTION a button.
+- Output is kept in `<socket dir>/ewe-companion/jobs/` (tmpfs, 0700): the
+  cleaned text, for three hours; a terminal's raw log is deleted when it
+  ends. Never in companion.db, never in a log.
 
 Each session has `steps`, its last four actions.
 
@@ -215,8 +285,10 @@ and the chat treats them as a question.
 | `undo` | `token` | run the Undo a reply offered |
 | `command.run` | `command`, `args` | a quick-action button: one catalog command (`companion_core::commands`), validated like any other |
 | `glance.refresh` | — | the home panel opened: read disk and updates again |
-| `confirm.run` | `token`, `mode` (`run` · `terminal`) | the Run / In terminal click on a proposed command; a token works once, for 15 minutes |
+| `confirm.run` | `token`, `mode` (`run` · `terminal`) | the Run / In terminal click on a proposed command; a token works once, for 15 minutes. Since 0.5 a Run that goes on past 8 s becomes a job, and In terminal is watched (see *Jobs*) |
 | `do.result` | `id`, `ok`, `error?`, `data?` | the answer to a `do` |
+| `advice` | `act`, `id?` | (0.5) the setup ideas: `check` (look now) · `do {id}` (its action; the answer is a `chat.reply`, with Undo or a proposal) · `later {id}` (Not now: until the next check) · `never {id}` (Don't suggest again, kept per id) · `reset` (bring the hidden ones back). A row's button `advice.do` / `advice.later` / `advice.never` (`args: {id}`) in a chat answer is the same act from a click: not a catalog command, so a model's ACTION never sends it |
+| `job` | `act`, `id` | (0.5) a watched command: `stop` (a Run's process group; a terminal's wrapper) · `dismiss` (a finished one off the list) |
 | `assistant` | `act`, `id?`, `text?`, `name?`, `tool?`, `do?`, `on?` | (0.4) Shaun's Assistant: `on` · `off` · `pause` · `resume` · `brief` · `checkin` · `task {text}` · `stop {id}` · `item {id, do: run·dismiss}` · `routine {id, do: delete·pause·resume·run}` · `connector {name, on}` · `rule {tool, do: forget}` · `discover` · `forget`. The answer is the next `state`, and a `peek` with the line (or why not). `docs/ASSISTANT.md` § Protocol |
 
 A row's button whose `command` starts with `assistant.` (the Assistant's
@@ -344,9 +416,15 @@ there is no daemon.
 | `assistant` | `act` and its fields (as the island's `assistant`), plus `act`: `status` · `state` · `routines` · `log` | `ok`, `text` (the line), `assistant` (the state's object); `log`: `log: [{title, detail}]`, the gate's decisions (never content). `ewe-companion assistant …` |
 | `assistant.gate` | `token`, `tool_name`, `input`, `tool_use_id` | `ok`, `decision`: `{behavior: "allow", updatedInput}` (the input unchanged) or `{behavior: "deny", message}`. Only from a run's `ewe-companion mcp` (its `approve` tool is Claude Code's `--permission-prompt-tool`); a token no live run holds is denied. May wait 30 minutes for a click |
 | `assistant.facts` | `token` | `ok`, `text`: this computer's own news (nothing secret) |
-| `assistant.suggest` | `token`, `title`, `detail`, `request` | `ok`, `text`, or `error` (it looks like a secret; five a run at most) |
+| `assistant.suggest` | `token`, `title`, `detail`, `request?`, `command?` (0.5), `page?` (0.5), `advice?` (0.5, setup runs) | `ok`, `text`, or `error` (it looks like a secret; a refused command; five a run at most) |
+| `assistant.run` | `token`, `command`, `why`, `folder?` | (0.5) `ok`, `text` (the exit code and the last 8 KB of output, cleaned, or "Not run: …", or "Still running as job …"), or `error` (refused, denied, over budget). A read runs at once; anything else waits on the user's card or becomes a suggestion (docs/ASSISTANT.md rule 13). May wait 30 minutes for a click and two more for the command |
+| `assistant.job` | `token`, `id` | (0.5) `ok`, `text`: a job of this run, its state and last output (waits up to a minute while it runs) |
+| `advice` | `act` (`state` · `check` · `do` · `later` · `never` · `reset`), `id?` | (0.5) a chat reply's fields (`kind`, `text`, `undo`, `confirm` …), `ok`, and `advice` (the state's object). `ewe-companion advice …` |
+| `jobs` | — | (0.5) `ok`, `jobs` (as `state.jobs`) |
+| `job` | `act` (`stop` · `dismiss`), `id` | (0.5) `ok`, `text`, `jobs`. `ewe-companion job stop <id>` |
 
 `ewe-companion mcp --token <t>` is not a verb: it is the MCP server (stdio
 JSON-RPC: `initialize`, `tools/list`, `tools/call`, `ping`) a run of the
-Assistant starts, with the tools `approve`, `facts` and `suggest`, each one
-of the verbs above. With no daemon, `approve` answers deny.
+Assistant starts, with the tools `approve`, `facts` and `suggest`, and since
+0.5 `run` and `job`, each one of the verbs above. With no daemon, `approve`
+answers deny and `run` runs nothing.

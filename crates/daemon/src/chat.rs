@@ -64,7 +64,7 @@ use tracing::{info, warn};
 
 use crate::hub::{Hub, Proposal, Undo};
 use crate::providers::Sink;
-use crate::{browser, commands, context, lookup, media, memory, notes, providers, runner};
+use crate::{browser, commands, context, jobs, lookup, media, memory, notes, providers, runner};
 
 #[derive(Default)]
 pub struct Reply {
@@ -84,6 +84,8 @@ pub struct Reply {
     pub rows: Vec<Value>,
     /// what the conversation keeps instead of `text` (names stay local)
     pub private: Option<String>,
+    /// a watched command this reply is about (`state.jobs`)
+    pub job: Option<String>,
 }
 
 impl Reply {
@@ -112,7 +114,7 @@ fn propose(hub: &Arc<Hub>, command: &str, about: &str, terminal: bool) -> Result
 
 /// [`propose`], with the command that puts it back once it ran (offered
 /// as Undo after the Run click; checked by the guard like the command).
-fn propose_with_undo(
+pub(crate) fn propose_with_undo(
     hub: &Arc<Hub>,
     command: &str,
     about: &str,
@@ -159,8 +161,11 @@ fn proposal_reply(
 }
 
 /// The Run click (`confirm.run`): run the proposal, or open it in a
-/// terminal, once. What it printed goes back to the chat and into the
-/// conversation, so a follow-up question can use it.
+/// terminal, once. A run that ends within a few seconds answers here, as
+/// before; one that goes on becomes a watched job (`crate::jobs`): its
+/// lines on the island, Stop, and a word from Shaun when it ends. In
+/// terminal is watched too, when the island can (plugin 0.9). What it
+/// printed goes into the conversation, so a follow-up question can use it.
 pub async fn confirm(hub: &Arc<Hub>, token: &str, mode: &str) -> Reply {
     let Some(p) = hub.take_proposal(token) else {
         return Reply::info(
@@ -168,10 +173,36 @@ pub async fn confirm(hub: &Arc<Hub>, token: &str, mode: &str) -> Reply {
         );
     };
     if mode == "terminal" || p.terminal {
-        return match hub.shell_do("term", json!({"command": p.command})).await {
-            Ok(_) => {
+        return match jobs::start_terminal(
+            hub,
+            &p.command,
+            &p.about,
+            jobs::Owner::You,
+            jobs::TERMINAL_WATCH,
+        )
+        .await
+        {
+            Ok(Some(id)) => {
                 hub.chat_push(
-                    &format!("(opened `{}` in a terminal)", p.command),
+                    &format!(
+                        "(opened `{}` in a terminal)",
+                        jobs::redact_command(&p.command)
+                    ),
+                    "It runs in the terminal; Shaun watches how it ends.",
+                );
+                Reply {
+                    kind: "done",
+                    text: "Opened it in a terminal. I'll tell you how it ends.".into(),
+                    job: Some(id),
+                    ..Default::default()
+                }
+            }
+            Ok(None) => {
+                hub.chat_push(
+                    &format!(
+                        "(opened `{}` in a terminal)",
+                        jobs::redact_command(&p.command)
+                    ),
                     "It runs in the terminal.",
                 );
                 Reply {
@@ -183,43 +214,113 @@ pub async fn confirm(hub: &Arc<Hub>, token: &str, mode: &str) -> Reply {
             Err(e) => Reply::error(e),
         };
     }
-    let ran = runner::run(hub, &p.command).await;
-    info!(ok = ran.ok, code = ?ran.code, timed_out = ran.timed_out, "ran a proposal");
+    let id = match jobs::start_run(
+        hub,
+        &p.command,
+        &p.about,
+        jobs::Owner::You,
+        None,
+        jobs::JOB_WALL,
+        p.undo.clone(),
+    ) {
+        Ok(id) => id,
+        Err(e) => return Reply::error(e),
+    };
+    let mut done = jobs::wait(hub, &id, jobs::QUICK).await;
+    if done.is_none() && jobs::hand_over(hub, &id) {
+        info!(job = %id, "a proposal runs on as a job");
+        hub.chat_push(
+            &format!("(ran `{}`)", jobs::redact_command(&p.command)),
+            "It is still running; Shaun says when it ends.",
+        );
+        return Reply {
+            kind: "info",
+            text: "Still running, so it carries on as a job: its last lines are in Shaun's panel, and I'll tell you when it ends.".into(),
+            job: Some(id),
+            ..Default::default()
+        };
+    }
+    if done.is_none() {
+        // it ended just as the wait did
+        done = jobs::ended(hub, &id);
+    }
+    jobs::forget(hub, &id);
+    let Some(e) = done else {
+        return Reply::error("The command's end was lost.");
+    };
+    let ok = e.status == jobs::Status::Done;
+    info!(ok, code = ?e.code, "ran a proposal");
     // the command shows above, in its own box: the line only says how it went
-    let what = if p.about.is_empty() {
-        String::new()
-    } else {
-        format!(": {}", p.about)
-    };
-    let text = if ran.timed_out {
-        "Stopped after two minutes. A long job belongs in a terminal: ask again and press In terminal.".to_string()
-    } else if ran.ok {
-        format!("Done{what}")
-    } else {
-        match ran.code {
-            Some(c) => format!("It did not work (exit {c}){what}"),
-            None => format!("It was stopped{what}"),
-        }
-    };
+    let text = jobs::verdict(&e, &p.about);
     hub.chat_push(
-        &format!("(ran `{}`)", p.command),
-        &format!("{text}\n{}", ran.output),
+        &format!("(ran `{}`)", jobs::redact_command(&p.command)),
+        &format!("{text}\n{}", e.output),
     );
     // a setting changed: its old value is one click away
-    let undo = p
-        .undo
-        .filter(|_| ran.ok)
-        .map(|u| hub.keep_undo(Undo::Shell(u)));
+    let undo = p.undo.filter(|_| ok).map(|u| hub.keep_undo(Undo::Shell(u)));
     // an ewe tool's `{"ok": true, …}` is machine talk the "Done" line
     // already says; failures and plain output still show
-    let shown = !ran.output.is_empty() && !(ran.ok && is_ok_json(&ran.output));
+    let shown = !e.output.is_empty() && !(ok && is_ok_json(&e.output));
+    if e.status == jobs::Status::Failed {
+        tokio::spawn(explain_failure(hub.clone(), p.command.clone(), e.clone()));
+    }
     Reply {
-        kind: if ran.ok { "done" } else { "error" },
+        kind: if ok { "done" } else { "error" },
         text,
         undo,
-        output: shown.then_some(ran.output),
+        output: shown.then_some(e.output),
         ..Default::default()
     }
+}
+
+/// A command the user ran failed, and a model answers questions: it says
+/// what went wrong in a few plain words and may propose the next command
+/// (a proposal with Run, like any other). The output reaches it as
+/// untrusted data (C4), cleaned of anything that looks like a secret; an
+/// ACTION other than a command is a button, never a run.
+pub async fn explain_failure(hub: Arc<Hub>, command: String, e: jobs::Ended) {
+    let settings = hub.chat_settings();
+    if providers::info(&settings.provider).is_none() || e.output.trim().is_empty() {
+        return;
+    }
+    let id = new_id("m");
+    hub.broadcast(proto::line(
+        "chat.reply",
+        json!({"id": id, "kind": "thinking"}),
+    ));
+    let what = match e.code {
+        Some(c) => format!("ended with exit code {c}"),
+        None => "ended before it finished".to_string(),
+    };
+    let command = jobs::redact_command(&command);
+    let ask = format!(
+        "The command `{command}` the user ran {what}. Its last lines are below. In two or three plain sentences, say what went wrong. If there is a clear next step, propose one command with ACTION run_shell; otherwise none.\n\n{}",
+        persona::untrusted("command output", "the command's last lines", &e.output)
+    );
+    let history = hub.chat_history();
+    let r = match providers::ask(&settings, &system(), &history, &ask, None).await {
+        Ok(reply) => match persona::parse_action(&reply) {
+            Some(call) if call.command == "run_shell" => act_on(&hub, &call, &reply).await,
+            // it rests on what a program printed: a button, never a run
+            Some(call) => Reply {
+                kind: "answer",
+                text: persona::words_of(&reply),
+                action: Some(("Do it".into(), call)),
+                ..Default::default()
+            },
+            None => Reply {
+                kind: "answer",
+                text: reply.trim().to_string(),
+                ..Default::default()
+            },
+        },
+        Err(_) => Reply::info("I could not ask what went wrong just now."),
+    };
+    if r.kind != "error" {
+        hub.chat_push("(why did it not work?)", &r.text);
+    }
+    info!("explained a failed command");
+    hub.broadcast(proto::line("chat.reply", reply_json(&id, &r)));
 }
 
 /// The whole output is one JSON object with `"ok": true` (every ewe CLI's
@@ -433,6 +534,26 @@ async fn undo_one(hub: &Arc<Hub>, u: Undo) -> Reply {
                 ..Default::default()
             }
         }
+        // a setup idea's setting, put back through ewe-conf (rule 1)
+        Undo::Conf(key, old) => {
+            if !companion_core::advisor::ADVICE_KEYS.contains(&key.as_str()) {
+                return Reply::info("That setting is not one Shaun changes.");
+            }
+            let res = match &old {
+                Some(v) => commands::run_argv("ewe-conf", &["set", &key, v], "").await,
+                None => commands::run_argv("ewe-conf", &["unset", &key], "").await,
+            };
+            info!(ok = res.is_ok(), "undid a setup idea");
+            Reply {
+                kind: if res.is_ok() { "done" } else { "error" },
+                text: if res.is_ok() {
+                    "Put back as it was".into()
+                } else {
+                    "Could not put it back".into()
+                },
+                ..Default::default()
+            }
+        }
         Undo::Many(all) => {
             let mut replies = Vec::new();
             for u in all.into_iter().rev() {
@@ -578,6 +699,24 @@ pub async fn answer_with(hub: &Arc<Hub>, text: &str, sink: Option<&Sink>) -> Rep
     // ACTION, which goes through the catalog); what it shows stays out of
     // the conversation (`private`)
     if let Some(r) = crate::assistant::chat(hub, text).await {
+        hub.chat_push(text, r.private.as_deref().unwrap_or(&r.text));
+        return r;
+    }
+    // "what can I do", "check my setup": the setup ideas (the user's own
+    // words; a model never reaches them)
+    if companion_core::advisor::asks_to_reset(text) {
+        let m = companion_core::proto::AdviceMsg {
+            act: "reset".into(),
+            id: String::new(),
+        };
+        let r = crate::advisor::act(hub, &m)
+            .await
+            .unwrap_or_else(Reply::info);
+        hub.chat_push(text, &r.text);
+        return r;
+    }
+    if companion_core::advisor::asks_for_ideas(text) {
+        let r = crate::advisor::chat(hub).await;
         hub.chat_push(text, r.private.as_deref().unwrap_or(&r.text));
         return r;
     }
@@ -965,7 +1104,7 @@ pub fn reply_json(id: &str, r: &Reply) -> Value {
         .map(|(label, call)| json!({"label": label, "command": call.command, "args": call.args}));
     let rows = (!r.rows.is_empty()).then_some(&r.rows);
     json!({"id": id, "kind": r.kind, "text": r.text, "undo": r.undo, "command": r.command,
-           "action": action, "confirm": r.confirm, "output": r.output, "rows": rows})
+           "action": action, "confirm": r.confirm, "output": r.output, "rows": rows, "job": r.job})
 }
 
 #[cfg(test)]

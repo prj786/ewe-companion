@@ -177,6 +177,47 @@ async fn island(hub: Arc<Hub>, mut rd: Reader, mut wr: OwnedWriteHalf, partial: 
             Ok(Inbound::Assistant(m)) => {
                 tokio::spawn(crate::assistant::from_island(hub.clone(), m));
             }
+            // "What you can do": check, Do it, Not now, Don't suggest again
+            Ok(Inbound::Advice(m)) => {
+                tokio::spawn(crate::advisor::from_island(hub.clone(), m));
+            }
+            // a watched command: Stop, or off the list
+            Ok(Inbound::Job(m)) => {
+                if let Err(e) = crate::jobs::act(&hub, &m) {
+                    hub.peek(Peek {
+                        key: "job".into(),
+                        line: e,
+                        level: "warning".into(),
+                        actions: vec![],
+                        ttl_ms: 0,
+                    });
+                }
+            }
+            // a setup idea's row in the chat ("advice.do"): the user's click,
+            // never a model's ACTION (the catalog has no such command)
+            Ok(Inbound::Run(call)) if call.command.starts_with("advice.") => {
+                let hub = hub.clone();
+                tokio::spawn(async move {
+                    let m = companion_core::proto::AdviceMsg {
+                        act: call.command["advice.".len()..].to_string(),
+                        id: call.args["id"].as_str().unwrap_or("").to_string(),
+                    };
+                    let r = match crate::advisor::act(&hub, &m).await {
+                        Ok(r) => r,
+                        Err(e) => crate::chat::Reply {
+                            kind: "error",
+                            text: e,
+                            ..Default::default()
+                        },
+                    };
+                    if !r.text.is_empty() {
+                        hub.broadcast(proto::line(
+                            "chat.reply",
+                            crate::chat::reply_json(&new_id("m"), &r),
+                        ));
+                    }
+                });
+            }
             // a row's button for the Assistant ("assistant.routine"): the
             // user's click on the island, never a model's ACTION (that goes
             // through the catalog, which has no such command)
@@ -487,6 +528,22 @@ async fn cli(hub: &Arc<Hub>, verb: &str, args: &Value) -> Value {
         "assistant.gate" => crate::assistant::gate(hub, args).await,
         "assistant.facts" => crate::assistant::facts(hub, args).await,
         "assistant.suggest" => crate::assistant::suggest(hub, args),
+        "assistant.run" => crate::assistant::run_tool(hub, args).await,
+        "assistant.job" => crate::assistant::job_tool(hub, args).await,
+        // "What you can do" from a terminal (`ewe-companion advice …`)
+        "advice" => crate::advisor::cli(hub, args).await,
+        // watched commands (`ewe-companion jobs`, `ewe-companion job stop <id>`)
+        "jobs" => json!({"ok": true, "jobs": crate::jobs::view(hub)}),
+        "job" => {
+            let m = companion_core::proto::JobMsg {
+                act: arg(args, "act").into(),
+                id: arg(args, "id").into(),
+            };
+            match crate::jobs::act(hub, &m) {
+                Ok(t) => json!({"ok": true, "text": t, "jobs": crate::jobs::view(hub)}),
+                Err(e) => json!({"ok": false, "error": e}),
+            }
+        }
         "jump" => match hub.session(arg(args, "session")) {
             Some(s) => term::jump(&s.term, &hub.env().hypr).await,
             None => json!({"ok": false, "error": "no such session"}),

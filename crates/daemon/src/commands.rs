@@ -794,7 +794,13 @@ fn game_mode_ewe(hub: &Arc<Hub>, on: bool, out: &str) -> Outcome {
     if !now_on {
         return done("Game mode off · everything is back as it was", None);
     }
-    let level = match v.get("level").and_then(Value::as_str) {
+    // what runs now: with `level = auto` a laptop runs balanced, so the
+    // configured level would say Ultra wrongly (ewe-game's effective_level)
+    let level = match v
+        .get("effective_level")
+        .or_else(|| v.get("level"))
+        .and_then(Value::as_str)
+    {
         Some("balanced") => "Balanced",
         _ => "Ultra",
     };
@@ -876,6 +882,21 @@ mod tests {
         assert!(o.ok);
         assert_eq!(o.line, "Game mode on · Ultra");
         assert_eq!(o.undo.map(|c| c.command), Some("game_mode".to_string()));
+    }
+
+    #[test]
+    fn ewe_game_names_the_level_that_runs() {
+        // level auto on a laptop runs balanced: say Balanced, never Ultra
+        let out = r#"{"ok": true, "on": true, "level": "auto", "effective_level": "balanced", "steps": []}"#;
+        assert_eq!(
+            game_mode_ewe(&hub(), true, out).line,
+            "Game mode on · Balanced"
+        );
+        let out = r#"{"ok": true, "on": true, "level": "ultra", "effective_level": "ultra", "steps": []}"#;
+        assert_eq!(
+            game_mode_ewe(&hub(), true, out).line,
+            "Game mode on · Ultra"
+        );
     }
 
     #[test]

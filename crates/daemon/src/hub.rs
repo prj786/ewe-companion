@@ -80,6 +80,9 @@ pub enum Undo {
     Many(Vec<Undo>),
     /// a routine the Assistant was given: deleted
     Routine(String),
+    /// a setup idea's setting (`ewe-conf set key value`): the key and the
+    /// value it had (`ewe-conf get`'s words), or None to unset it
+    Conf(String, Option<String>),
 }
 
 /// A shell command offered in the chat, waiting for the user's click.
@@ -110,6 +113,11 @@ pub struct Hub {
     pub assistant: Mutex<crate::assistant::Live>,
     /// wakes the Assistant's scheduler
     pub assistant_wake: tokio::sync::Notify,
+    /// "What you can do": the setup ideas (crate::advisor)
+    pub advisor: Mutex<crate::advisor::Live>,
+    pub advisor_wake: tokio::sync::Notify,
+    /// watched commands (crate::jobs)
+    pub jobs: Mutex<crate::jobs::Live>,
 }
 
 /// How long a session stays listed after its last event.
@@ -133,6 +141,9 @@ impl Hub {
             timers: tokio::sync::Notify::new(),
             assistant: Mutex::new(crate::assistant::Live::default()),
             assistant_wake: tokio::sync::Notify::new(),
+            advisor: Mutex::new(crate::advisor::Live::default()),
+            advisor_wake: tokio::sync::Notify::new(),
+            jobs: Mutex::new(crate::jobs::Live::default()),
         }
     }
 
@@ -191,6 +202,8 @@ impl Hub {
 
     pub fn snapshot(&self) -> Value {
         let assistant = self.assistant.lock().map(|a| a.view()).unwrap_or_default();
+        let advice = crate::advisor::view(self);
+        let jobs = crate::jobs::view(self);
         let g = self.lock();
         let cut = now_s() - SESSION_HOURS * 3600;
         let mut sessions: Vec<&Session> = g.sessions.values().filter(|s| s.updated > cut).collect();
@@ -206,6 +219,8 @@ impl Hub {
             "usage": live_usage(&g.usage),
             "game_mode": ewe_game_on().unwrap_or(g.game.is_some()),
             "assistant": assistant,
+            "advice": advice,
+            "jobs": jobs,
         })
     }
 

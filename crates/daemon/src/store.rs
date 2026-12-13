@@ -16,6 +16,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("store/migrations/002_timers.sql"),
     include_str!("store/migrations/003_memory.sql"),
     include_str!("store/migrations/004_assistant.sql"),
+    include_str!("store/migrations/005_advisor.sql"),
 ];
 
 /// A routine the user made for the Assistant (004).
@@ -65,6 +66,9 @@ pub struct ItemRow {
     /// open · done · dismissed
     pub state: String,
     pub created: i64,
+    /// a shell command the user runs with one click (005), instead of a
+    /// task with `prompt`
+    pub command: Option<String>,
 }
 
 /// A timer or a reminder waiting in the store.
@@ -522,8 +526,8 @@ impl Store {
     pub fn item_add(&self, i: &ItemRow) -> bool {
         self.db
             .execute(
-                "INSERT INTO assistant_items(id, run, title, detail, prompt, state, created) VALUES(?1,?2,?3,?4,?5,?6,?7)",
-                params![i.id, i.run, i.title, i.detail, i.prompt, i.state, i.created],
+                "INSERT INTO assistant_items(id, run, title, detail, prompt, state, created, command) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+                params![i.id, i.run, i.title, i.detail, i.prompt, i.state, i.created, i.command],
             )
             .is_ok()
     }
@@ -531,7 +535,7 @@ impl Store {
     /// Open suggestions, newest first.
     pub fn items_open(&self) -> Vec<ItemRow> {
         let Ok(mut st) = self.db.prepare(
-            "SELECT id, run, title, detail, prompt, state, created FROM assistant_items
+            "SELECT id, run, title, detail, prompt, state, created, command FROM assistant_items
              WHERE state='open' ORDER BY created DESC, rowid DESC LIMIT 20",
         ) else {
             return vec![];
@@ -545,6 +549,7 @@ impl Store {
                 prompt: r.get(4)?,
                 state: r.get(5)?,
                 created: r.get(6)?,
+                command: r.get(7)?,
             })
         })
         .map(|rows| rows.flatten().collect())
@@ -633,6 +638,57 @@ impl Store {
             n += self.db.execute(sql, []).unwrap_or(0);
         }
         n
+    }
+
+    // ── "What you can do" (005) ──────────────────────────────────────────
+
+    pub fn advice_get(&self, key: &str) -> Option<String> {
+        self.db
+            .query_row(
+                "SELECT value FROM advisor_kv WHERE key=?1",
+                params![key],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+    }
+
+    pub fn advice_set(&self, key: &str, value: &str) -> bool {
+        self.db
+            .execute(
+                "INSERT INTO advisor_kv(key, value) VALUES(?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                params![key, value],
+            )
+            .is_ok()
+    }
+
+    /// The ideas the user said not to suggest again.
+    pub fn advice_never(&self) -> Vec<String> {
+        let Ok(mut st) = self
+            .db
+            .prepare("SELECT id FROM advice_never ORDER BY created")
+        else {
+            return vec![];
+        };
+        st.query_map([], |r| r.get::<_, String>(0))
+            .map(|rows| rows.flatten().collect())
+            .unwrap_or_default()
+    }
+
+    pub fn advice_never_add(&self, id: &str) -> bool {
+        self.db
+            .execute(
+                "INSERT OR IGNORE INTO advice_never(id, created) VALUES(?1, ?2)",
+                params![id, companion_core::id::now_ms() as i64],
+            )
+            .is_ok()
+    }
+
+    /// "suggest everything again": how many hidden ideas may come back.
+    pub fn advice_never_clear(&self) -> usize {
+        self.db.execute("DELETE FROM advice_never", []).unwrap_or(0)
     }
 
     pub fn count(&self, table: &str) -> i64 {
@@ -764,6 +820,7 @@ mod tests {
             prompt: "draft a reply to Ana".into(),
             state: "open".into(),
             created: 6_000,
+            command: None,
         };
         assert!(s.item_add(&it));
         assert_eq!(s.items_open().len(), 1);

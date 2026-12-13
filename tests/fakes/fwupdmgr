@@ -1,0 +1,14 @@
+#!/usr/bin/env python3
+"""A stand-in for fwupd's fwupdmgr, for the companion's tests: the real one
+asks the owner's firmware. `get-updates --json` lists $FAKE_FWUPD_UPDATES
+devices with a release (0 by default); anything else is refused."""
+import json
+import os
+import sys
+
+n = int(os.environ.get("FAKE_FWUPD_UPDATES", "0") or 0)
+if sys.argv[1:2] == ["get-updates"]:
+    print(json.dumps({"Devices": [{"Name": f"Device {i}", "Releases": [{"Version": "2.0"}]} for i in range(n)]}))
+else:
+    print("the fake fwupdmgr only lists updates", file=sys.stderr)
+    sys.exit(1)

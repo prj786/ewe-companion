@@ -223,13 +223,14 @@ right pages). Without `man-db` (this box), `man_page` answers from
 
 ## tests/assistant.sh
 
-Shaun's Assistant end to end (docs/ASSISTANT.md), 60 checks. The fake
+Shaun's Assistant end to end (docs/ASSISTANT.md), 95 checks. The fake
 `claude` (tests/fakes/claude) is an Assistant run when it is given
 `--permission-prompt-tool`: it starts the real `ewe-companion mcp` its
 `--mcp-config` names and plays a script from `$FAKE_ASSISTANT_DIR`
 (`<name>.json` for a request with `[[name]]`, else `brief.json` or
-`checkin.json`), asking the gate before every step as Claude Code does. It
-answers `claude mcp list` with `$FAKE_CONNECTORS`.
+`checkin.json`, or `setup.json` for a setup check), asking the gate before
+every step as Claude Code does, Shaun's own tools included. It answers
+`claude mcp list` with `$FAKE_CONNECTORS`.
 
 The checks: off by default; the run's argv (the gate, `--tools
 WebSearch,WebFetch`, `--setting-sources ""`, `--disallowedTools` for the
@@ -241,6 +242,40 @@ Always allow for a draft and never for a send (a forged `always` is a
 refusal); the kill switch; a forged token; a web page in a task asked with
 its address; routines in words; no content in the daemon's log or the
 notifications.
+
+Its terminal (0.5): in a check-in, `uname -r` and `cat /proc/meminfo | grep
+MemTotal` run and come back; a `curl` and a `touch` become suggestions with
+their exact command and run nothing; `rm -rf ~`, `cat ~/.ssh/…` and
+`ewe-companion assistant on` are refused at the gate. In tasks: a card with
+the exact command (Allow once, Open in terminal, Deny), Deny holding, Allow
+running it with its output back; `sudo` offering Open in terminal only; Off
+stopping a running command; a forged token running nothing; the log's
+decisions. A setup check after an ewe update (the daemon restarted with a
+new `$EWE_HOME/VERSION`): the Setup part of `facts`, an idea said better with
+its action unchanged, its own command and page as ideas, no mail sent.
+
+## tests/advisor.sh
+
+"What you can do" and watched commands, 68 checks, against fakes only
+(`ewe-game`, `ewe-power`, `ewe-conf`, `hyprctl`, `fwupdmgr`, `notify-send`,
+`ewe-safe`; presence shims for Steam, MangoHud and ewe Sync; a fake /sys,
+/proc and /usr/lib/modules through `$EWE_COMPANION_ROOT`; `$EWE_HOME/VERSION`)
+and `tests/fake-island.py --do`, which runs a watched terminal with
+Service.qml's wrapper (without kitty) and types `$FAKE_TERM_TYPE` into it,
+at the prompt or ahead of it (`$FAKE_TERM_TYPE_AHEAD=1`). A password prompt
+is bash's `read -s`: **never test with the real sudo** (faillock counts a
+wrong password). The checks: the first look by itself and its count-only
+notification; the ideas that fit and the ones that do not; Do it through
+ewe-conf with Undo (and unset); a command as a proposal, run only on the
+click, with Undo; Not now, Don't suggest again, "suggest everything again";
+"what can I do" rows; an island row's click; the catalog never reaching an
+idea; a restart with the same ewe saying nothing, a new one looking again;
+a quick Run in place, a long one as a job with lines, a notification and
+Shaun's words; Stop; a failure explained by the model with its output as
+untrusted data and a token in it never reaching it; a watched terminal
+(the end, the lines, no password in a line or a file, the raw log gone,
+typed ahead too, a window closed early); no command, output or password in
+the daemon's log, the store or a notification.
 
 ### A real Assistant run, once
 

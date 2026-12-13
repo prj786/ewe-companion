@@ -9,6 +9,7 @@
 //! Logs (`journalctl --user -u ewe-companion`) carry types, ids and timings,
 //! never prompt text, commands or answers.
 
+mod advisor;
 mod assistant;
 mod browser;
 mod chat;
@@ -19,6 +20,7 @@ mod desktop;
 mod finder;
 mod glance;
 mod hub;
+mod jobs;
 mod keyring;
 mod lookup;
 mod media;
@@ -125,6 +127,13 @@ async fn run() -> i32 {
     // Shaun's Assistant: the brief, check-ins and routines (off until the
     // user turns it on; docs/ASSISTANT.md)
     tokio::spawn(assistant::run(hub.clone()));
+
+    // "What you can do": a look a couple of minutes after the first start
+    // with each ewe version (docs/PROTOCOL.md, state.advice)
+    tokio::spawn(advisor::run(hub.clone()));
+
+    // watched commands: their files leave the runtime folder after hours
+    tokio::spawn(jobs::sweep(hub.clone()));
 
     // 0600 from birth: bind under a umask, then chmod to be sure
     // SAFETY: umask only changes this process's file-creation mask.

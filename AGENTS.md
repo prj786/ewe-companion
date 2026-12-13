@@ -64,7 +64,7 @@ is `docs/PLAN.md` §20.
 | `../ewe/docs/RFC-007-companion.md` | why, the rules C1–C8, the owner's nine decisions |
 | `docs/PLAN.md` | how: processes, schemas, every phase's task list and gate, §25 lessons |
 | `docs/PROTOCOL.md` | the socket contract (public API between our repos) |
-| `docs/ASSISTANT.md` | Shaun's Assistant (Claude Duet's powers, built 2026-12-12): what it does, its 12 security rules, its protocol |
+| `docs/ASSISTANT.md` | Shaun's Assistant (Claude Duet's powers, built 2026-12-12): what it does, its 13 security rules (13: its terminal), its protocol |
 | `README.md` | the user's view: what it does, honest limits |
 | `../project-map/10-Roadmap/Roadmap — ewe-companion.md` | the vault's status note |
 
@@ -138,8 +138,13 @@ RFC-007's rules, in code:
   (`assistant::gate`, through `ewe-companion mcp`'s `approve`, Claude
   Code's `--permission-prompt-tool`): a read of a connector that is on runs;
   a write is a card (an outward one never gets "Always"); everything else
-  is refused. A brief or a check-in only reads and suggests. No shell, no
-  files, none of the user's Claude Code setup. Its switches come from the
+  is refused. A brief, a check-in or a setup check only reads and suggests.
+  No shell of its own and no file tools: commands go only through Shaun's
+  `mcp__shaun__run` (0.5, `assistant::run_tool`), where a read from
+  `core/inspect.rs`'s allowlist runs as argv with no shell, anything else
+  is a card with the exact command (never Always), and keys, Shaun's own
+  switches and other agents are refused outright. None of the user's
+  Claude Code setup. Its switches come from the
   user's words, the island or the CLI, never from the catalog a model calls
   (`a_model_can_never_reach_the_assistant`).
 - **C8 — it uses ewe's pipelines.** Settings through `ewe-conf`, sync
@@ -163,7 +168,7 @@ a tab) becomes a proposal too.
 
 ```sh
 cargo build                                   # debug: target/debug/ewe-companion{,d}
-cargo test                                    # core 142, daemon 80, cli 2 unit tests
+cargo test                                    # core 165, daemon 91, cli 2 unit tests
 cargo clippy --all-targets -- -D warnings     # CI runs it with --locked
 cargo fmt --all --check
 tests/chat.sh                                 # 213 checks: the chat path vs a mock LLM, Safe,
@@ -177,10 +182,16 @@ tests/brain.sh                                # 28 checks: streaming, look-ups (
                                               #   lines, memory in the notes, Claude Code
                                               #   lean and warm (a fake claude)
 tests/relay-failsafe.sh                       # 26 checks: the hook relay's fail-safes
-tests/assistant.sh                            # 60 checks: the Assistant's gate before every tool
+tests/assistant.sh                            # 95 checks: the Assistant's gate before every tool
                                               #   call (a fake claude starts the real `mcp`),
                                               #   cards, Always for drafts only, the kill switch,
-                                              #   forged tokens, no content in logs
+                                              #   forged tokens, no content in logs; its terminal
+                                              #   (reads, suggestions, command cards, sudo, Off);
+                                              #   a setup check after an ewe update
+tests/advisor.sh                              # 68 checks: "What you can do" (the setup ideas: when,
+                                              #   Do it with Undo, Not now, never, the version) and
+                                              #   watched commands (jobs, Stop, a failure explained,
+                                              #   a watched terminal that keeps no typed password)
 tests/canary.sh                               # 10 checks: Safe's, the browser's, Bluetooth's,
                                               #   songs' and files' names reach no model,
                                               #   log or store
@@ -230,6 +241,11 @@ crates/core/            companion-core: pure code, no I/O, every rule unit-teste
   src/media.rs          ffprobe's streams in words, the GStreamer decoders each codec needs
   src/wiki.rs           wiki-search's list and pages (sections, the part that fits), man pages
   src/shell.rs          assess(cmd): Fine, Risky(why) or Refused(why), plus "needs a terminal"
+  src/inspect.rs        the Assistant's read-only allowlist: split (argv stages, no shell), read_only,
+                        path_allowed, network_capable, auto_allowed, assistant_refuses (keys, Shaun, agents)
+  src/redact.rs         secrets out of command output: token shapes, `secret: value` lines, Luhn cards
+  src/advisor.rs        "What you can do": Facts, the rules (ideas), Act (conf · settings · command · call),
+                        ADVICE_KEYS / ADVICE_CALLS, displays_of (hyprctl), the chat's words
   src/assistant.rs      the Assistant's pure half: effect() (read · private · outward, danger), classify()
                         (the gate's judgement), describe() (a card's fields), routines in words
                         (parse_routine, Schedule::next), parse_chat, SYSTEM, job_prompt, parse_result
@@ -239,7 +255,8 @@ crates/daemon/          ewe-companiond (tokio)
   src/hub.rs            the state (one Mutex) and the store (its own); push_state(), shell_do(), tokens
   src/store.rs          SQLite (WAL) at ~/.local/state/ewe/companion/companion.db; migrations
   src/store/migrations/ numbered .sql files, compiled in (001 the schema, 002 timers, 003 memories,
-                        004 the Assistant's settings, routines, runs, suggestions, rules, gate log)
+                        004 the Assistant's settings, routines, runs, suggestions, rules, gate log, 005 the
+                        setup ideas and a suggestion's command)
   src/assistant.rs      the Assistant: settings (store kv), state.assistant (refresh), the scheduler
                         (run), runs (start, claude_command, drive: budgets, Stop), the gate (gate, ask:
                         Hub::add_ask / end_ask), facts, suggest, scrub, the chat's words (chat), act, cli
@@ -281,27 +298,34 @@ crates/daemon/          ewe-companiond (tokio)
   src/context.rs        "this computer now" for a model: installed part (kept 60 s, prefetch() on
                         chat.warm) + live part (the time, uptime, memory, load, online, disks, battery …)
   src/glance.rs         disks and waiting updates for the home panel
-  src/runner.rs         runs a proposed command after the Run click (bash -c, 120 s, last 12 lines)
+  src/runner.rs         runs a proposal's Undo command (bash -c, 120 s, last 12 lines)
+  src/jobs.rs           watched commands: a proposal's Run (its own process group, 8 s then a job, 30 min,
+                        Stop), a watched terminal (`script` log, exit file, pid), clean_lines, the
+                        Assistant's reads as piped argv (run_argv_stages), the sweeper (3 h)
+  src/advisor.rs        the setup ideas: gather (ewe-game, ewe-power, hyprctl, /sys, fwupd, Safe, ewe-conf),
+                        check (after start, install, update; on demand), do_it (ewe-conf with Undo, a page,
+                        a proposal), the setup run, facts_for_model, the Assistant's suggest
   src/term.rs           jump to an agent's terminal: Hyprland window, kitty tab, tmux pane
 crates/cli/             ewe-companion (std-only: it starts in milliseconds)
   src/main.rs           dispatch: verbs, hook, statusline
   src/verbs.rs          status, say, history, sessions, jump, ask, key, agents, debug …
   src/hook.rs           the hook relay: Claude Code stdin → daemon → Claude's JSON, or nothing
   src/statusline.rs     forwards rate_limits for the plan-usage bars, then runs your old status line
-  src/mcp.rs            `mcp --token`: the Assistant run's MCP server (approve · facts · suggest), a
-                        thread per tools/call; no daemon → approve denies
+  src/mcp.rs            `mcp --token`: the Assistant run's MCP server (approve · facts · suggest · run ·
+                        job), a thread per tools/call; no daemon → approve denies, run runs nothing
   src/client.rs         connect within a budget, check the peer uid, one line out, one back
 knowledge/              the pack (Markdown, compiled in): primer.md + apps, howto, keys, fix, safe, browser, cli,
                         media, languages, news; coverage.json (what must have a topic)
 scripts/                coverage.py (writes knowledge/coverage.json), news.sh (releases news.md owes)
 integrations/claude-code/  a Claude Code plugin (hooks.json) + a local marketplace
 packaging/              PKGBUILD, ewe-companion.service (user unit, no [Install])
-tests/                  chat.sh, brain.sh, relay-failsafe.sh, canary.sh, assistant.sh, island.sh, vptr.py, mock-llm.py
+tests/                  chat.sh, brain.sh, relay-failsafe.sh, canary.sh, assistant.sh, advisor.sh, island.sh, vptr.py,
+                        mock-llm.py
                         (SSE when asked; MOCK_DELAY), fake-island.py (--do answers `do`; --caps, --say,
                         --warm), fakes/ (ewe-safe, ewe-browser, claude, and the PATH
                         shims nmcli, ewe-bt, qs, notify-send, ewe-theme, gio, hyprctl, ip, playerctl,
                         wl-paste, ffprobe, gst-inspect-1.0, yt-dlp, wiki-search, man, locate, ewe-ime,
-                        ewe-conf, ewe-plugin, ewe-player, ewe-files-app),
+                        ewe-conf, ewe-plugin, ewe-player, ewe-files-app, ewe-game, ewe-power, fwupdmgr),
                         payloads/claude/*.json (recorded hook payloads)
 docs/                   PLAN.md, PROTOCOL.md, EXTENDING.md, TESTING.md, ASSISTANT.md
 ```
@@ -377,9 +401,15 @@ companion opens belongs to the desktop, not to the daemon's unit.
 2. The reply carries `confirm {token, command, about, risk, reason,
    terminal}`; the island shows the exact command with Run and In terminal.
 3. The click sends `confirm.run {token, mode}`. `chat::confirm` takes the
-   token (once), then `runner::run` (bash in home, 120 s, the last 12 lines)
-   or `shell_do("term")` (kitty, stays open). The result is a `chat.reply`
-   with `output`, and it goes into the conversation for the next turn.
+   token (once), then `jobs::start_run` (bash in home, its own process
+   group): ended within 8 s, the reply says how (`output`), as before;
+   otherwise it carries on as a job (`state.jobs`, Stop, 30 minutes), and
+   its end comes later as a notification with no content and a
+   `chat.reply` (a failure, with a model, explained). In terminal is
+   `jobs::start_terminal` → `do term {command, watch}`: kitty runs it
+   through `script` into a private log, Shaun reads the end. What a command
+   printed goes into the conversation cleaned (`core/redact.rs`), its
+   command too.
 
 ### A `do` round trip
 
@@ -411,6 +441,8 @@ falls back to `launch` with one argument on an older island). No island →
 | something stored | `daemon/store/migrations/00N_*.sql` + `store.rs` |
 | what the Assistant's gate counts as a read, a private or an outward write | `core/assistant.rs` `WRITE_WORDS` / `READ_WORDS` / `private_write` + `effects_of_real_connector_tools`; a wrong "read" lets a write run unasked, so add the tool's real name to the test |
 | what the Assistant may do or say | `core/assistant.rs` (`classify`, `SYSTEM`, `job_prompt`), `daemon/assistant.rs`; `tests/assistant.sh`; `docs/ASSISTANT.md` |
+| what the Assistant may run without a card | `core/inspect.rs` (a program's `Spec`, `path_allowed`'s lists, `NETWORK`); a wrong "read" runs unasked, so add both a read and its write to the tests |
+| a setup idea ("What you can do") | `core/advisor.rs` (a rule fn + `ideas` + `RULE_IDS`; a conf key into `ADVICE_KEYS`), the fact in `daemon/advisor.rs` `gather` (optional, with a budget), a fake in `tests/fakes/` and a check in `tests/advisor.sh` |
 | another agent (Codex, OpenCode, Gemini) | P6: a dialect module like `core/claude.rs`, `hook <agent>`, `integrations/<agent>/` |
 
 ## Deploying to the owner's desktop
@@ -574,6 +606,24 @@ edits need the release build (the pack is compiled in).
   `tests/assistant.sh` uses the fake, which starts the real `mcp`. A real
   run spends the owner's plan and reads their mail: once, by hand, haiku,
   only Gmail on, every write denied (TESTING.md).
+- **Never probe `sudo` with a made-up password** (2026-12-13): a test of
+  what `script` keeps sent "hunter2" to the real sudo twice, and faillock
+  counted both (three in 15 minutes locks sudo for 10). Probe a silent
+  prompt with bash's `read -s` instead; `tests/advisor.sh` does.
+- **`script` keeps more than the screen's lines:** its log starts with
+  "Script started on … [COMMAND=…]" and ends with COMMAND_EXIT_CODE, even
+  with `-q`; and what was typed *before* a silent prompt (type-ahead) is
+  echoed into it. `jobs::clean_lines` drops both, and the line before every
+  password prompt; the raw log is deleted when the job ends.
+- **The user-text secret check is wrong for output:** `memory::looks_secret`
+  dots out `7.3.8-arch1-1` (ten characters, three kinds, two digits). Command
+  output goes through `core/redact.rs`, which looks for what secrets look
+  like.
+- **A state must follow every change the island lists:** a Run that became
+  a job printed nothing more, so no state was sent and the island never
+  listed it (`jobs::hand_over` pushes one now). Found only in the harness.
+- **The kill switch stops runs before it refuses their cards:** refused
+  first, a run could finish ("done") before its stop arrived.
 - **QML traps** (a Qt Column skips zero-width children, layer windows blink
   when they grow, focus grabs die when an exclusive layer takes the
   keyboard …) are in the plugin's AGENTS.md.
@@ -601,6 +651,11 @@ edits need the release build (the pack is compiled in).
 | `EWE_MUSIC_DIR`, `XDG_CACHE_HOME` | daemon | the music library (as ewe Player reads them: its index in `$XDG_CACHE_HOME/ewe-player/music-index.json`, else the folder) |
 | `ISLAND_WORK`, `EWE_DIR`, `PLUGIN_DIR` | `tests/island.sh` | the harness's work dir and the sibling checkouts |
 | `FAKE_ASSISTANT_DIR`, `FAKE_CONNECTORS` | `tests/fakes/claude` | the scripts an Assistant run plays; the connectors `claude mcp list` prints |
+| `EWE_HOME` | daemon | the deployed ewe (ewe-setup's DEST): its `VERSION` is what the setup ideas compare (default `~/.local/share/ewe`) |
+| `EWE_COMPANION_ROOT` | daemon | a prefix for the /sys, /dev, /proc and /usr/lib/modules the setup ideas read (tests: a fake tree) |
+| `EWE_COMPANION_ADVISE_DELAY_MS` | daemon (debug only) | how long after start the first look at the setup waits (default 2 minutes) |
+| `FAKE_FWUPD_UPDATES` | `tests/fakes/fwupdmgr` | how many devices have a firmware update |
+| `FAKE_TERM_TYPE`, `FAKE_TERM_TYPE_AHEAD` | `tests/fake-island.py` | what "the user types" into a watched terminal, at the prompt or ahead of it |
 
 ## Open questions for the owner
 

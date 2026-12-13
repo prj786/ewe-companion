@@ -23,6 +23,13 @@ it receives (`<type> <id-or-key> <extra>`), and for every card:
   --say TEXT       type TEXT into the chat (chat.send), and wait for its
                    answer before the next --say (repeatable)
 
+A watched `term` (plugin 0.9: args.watch = {log, exit, pid}) runs the same
+wrapper Service.qml gives kitty (`script -qfec` into the log, the exit code
+at the end), without kitty, in its own session, and answers
+`data: {watched: true}`. $FAKE_TERM_TYPE is what "the user types" into it:
+one second after it starts (at the prompt), or at once with
+$FAKE_TERM_TYPE_AHEAD=1 (typed before the prompt, so the terminal echoes it).
+
 Socket: $EWE_COMPANION_SOCK, else $XDG_RUNTIME_DIR/ewe-companion.sock.
 """
 import argparse
@@ -118,11 +125,47 @@ def perform(m):
         res["data"] = {"via": "ewe-browser"}
     elif act == "launch":
         res["data"] = {"name": args.get("app", "")}
+    elif act == "term":
+        term(args, res)
     elif act == "app":
         # what Service.qml checks: only ewe's own apps, as argv
         if os.path.basename(args.get("bin", "")) not in ("ewe-player", "ewe-files-app", "ewe-viewer"):
             res.update(ok=False, error="Not one of ewe's apps.")
     send(res)
+
+
+# Service.qml's `term` wrapper, word for word ($1 command, $2 log, $3 exit
+# file, $4 pid file)
+TERM_WRAPPER = (
+    'printf "\\033[2m$ %s\\033[0m\\n" "$1"; echo $$ > "$4"; '
+    'if command -v script >/dev/null 2>&1; then SHELL=/bin/bash script -qfec "$1" "$2"; else bash -c "$1"; fi; '
+    's=$?; printf "%s\\n" "$s" > "$3.part" && mv -f "$3.part" "$3"; '
+    'printf "\\n\\033[2m[exit %s: Shaun saw how it ended; close this window when you are done]\\033[0m\\n" "$s"'
+)
+
+
+def term(args, res):
+    w = args.get("watch")
+    if not w:
+        return
+    p = subprocess.Popen(["bash", "-c", TERM_WRAPPER, "ewe-companion", args.get("command", ""),
+                          w["log"], w["exit"], w["pid"]],
+                         stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+    typed = os.environ.get("FAKE_TERM_TYPE")
+
+    def type_into():
+        if typed:
+            if os.environ.get("FAKE_TERM_TYPE_AHEAD") != "1":
+                time.sleep(1.0)
+            try:
+                p.stdin.write((typed + "\n").encode())
+                p.stdin.flush()
+            except OSError:
+                pass
+
+    threading.Thread(target=type_into, daemon=True).start()
+    res["data"] = {"watched": True}
 
 
 buf = b""

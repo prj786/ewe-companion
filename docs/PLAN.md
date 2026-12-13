@@ -1853,6 +1853,35 @@ rules and protocol: `docs/ASSISTANT.md`.
       injected instructions); web search and asked-for page reads instead.
 - **Gate:** the owner's word: "release it, so i can test it" (2026-12-12).
 
+### P2.14 — "What you can do" and the terminal Shaun watches (L), owner ask 2026-12-13 — built, unreleased
+
+Two powers on `feat/advisor-terminal` (both repos), 0.5 to be.
+
+- [x] **Setup ideas** (`core/advisor.rs`, `daemon/advisor.rs`, migration
+      005): 14 rules over optional facts (ewe-game, ewe-power, ewe-conf,
+      hyprctl, /sys, fwupd, Safe, ewe Sync), a look two minutes after the
+      first start with each deployed ewe version, after updates and on
+      demand ("what can I do", the panel), a count-only notification, Do it
+      (ewe-conf with Undo, a Settings page, a proposal), Not now, Don't
+      suggest again. Checked: unit tests per rule, `tests/advisor.sh`, the
+      harness against this machine's real tools (read only: 7 ideas, the
+      laptop on Ultra among them).
+- [x] **Watched commands** (`daemon/jobs.rs`): a Run past 8 s is a job
+      (lines, Stop, 30 minutes, a notification with no content, Shaun's
+      words, a model's explanation of a failure); In terminal watched
+      through `script`; output cleaned (`core/redact.rs`) in the runtime
+      dir for three hours. Checked: `tests/advisor.sh` with bash's `read -s`
+      for a password prompt, typed at it and ahead of it.
+- [x] **The Assistant's terminal** (`core/inspect.rs`, `mcp__shaun__run`,
+      `mcp__shaun__job`) and its **setup check** (kind `setup`): checked in
+      `tests/assistant.sh` against the fake claude.
+- [x] **Island** (plugin 0.9 to be): What you can do, Commands, the
+      command card's words, the watched `term`, the list quick action.
+      Checked in the harness at 1.8 (dark).
+- [ ] A watched `sudo` in a real kitty with the owner's password; a real
+      Assistant command card; the setup check with real Claude Code; light
+      mode in the harness.
+
 ### P3 — notifications (L), crosses repos and merges as one wave
 
 - [ ] **ewe:** Plugin API 4 `Shell` members + host `apiVersions [2,3,4]`;
@@ -2194,3 +2223,13 @@ Run `project-map/.vault/vault-check.sh --diagrams` after each.
   so Claude asks in its terminal. An Assistant run has no terminal: its
   cards live in `Hub.asks`, untouched by that, and end only by a click, the
   run's end, the Assistant going off, or 30 minutes.
+- **Never probe sudo with a made-up password** (2026-12-13): two failed
+  tries went to faillock while testing what `script` keeps. Test silent
+  prompts with `read -s`.
+- **`script` keeps its own header (with the command) and type-ahead echo**
+  (2026-12-13): a password typed before sudo's prompt shows in the log.
+  `jobs::clean_lines` drops the header, says a prompt in words and leaves
+  out the line before it; the raw log goes when the job ends.
+- **Output needs its own secret check** (2026-12-13): the user-text one
+  dotted out version strings; `core/redact.rs` looks for what secrets look
+  like instead.

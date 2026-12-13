@@ -1,6 +1,6 @@
 # Shaun's Assistant — Claude Duet's powers, on your own computer
 
-Status: released in ewe-companion 0.4.0-beta with the island 0.8.0 in ewe 0.56.0-beta (2026-12-12). Owner's ask
+Status: released in ewe-companion 0.4.0-beta with the island 0.8.0 in ewe 0.56.0-beta (2026-12-12). Its terminal and the setup check are built for the next release (2026-12-13, branch `feat/advisor-terminal`, unreleased). Owner's ask
 (2026-12-12): "add new toggler, assistant, and give the same power [as
 Claude Duet] to Shaun … take care about security … importantly".
 
@@ -27,10 +27,12 @@ per machine.
 | Opus 5.5 | ✓ (your Claude Code's `opus`; a setting) |
 | memory, skills, connectors of your account | connectors ✓; claude.ai memory ✗ (no API); Shaun's own memory ✓ |
 | its own cloud browser | web search ✓; reading a page asks first; a browser it drives: not in this wave |
+| its own cloud computer | ✓ your computer, through Shaun's terminal (0.5): read-only looks run at once; anything else is a card with the exact command, or a terminal you type into; never a shell of its own |
 | works with the laptop closed | ✗: it runs when the computer is on, and catches up |
 | payments (Link, Shop Pay) | ✗: never |
 | phone | notifications (no content in them) reach the phone through ewe Mobile |
 | plus | your desktop's facts (updates, disks, battery, today's reminders) in the brief; all of it local |
+| plus | a setup check after ewe is installed or updated (0.5): it phrases Shaun's ideas for this machine and adds its own, read-only |
 
 ## Security (the owner's first requirement)
 
@@ -46,9 +48,10 @@ Every rule here is in code and in a test.
 2. **Default deny.** The gate allows only what its classifier knows is a
    read of a connector you switched on. Anything else is asked or refused;
    an unknown tool counts as one that sends.
-3. **Least privilege.** No shell, no file tools, no local files at all:
+3. **Least privilege.** No shell of its own and no file tools:
    `--tools WebSearch,WebFetch` are the only built-ins (WebFetch always
-   asks). The run's working directory is an empty private folder. Your own
+   asks). Commands go only through Shaun's `mcp__shaun__run` (rule 13),
+   never Claude Code's Bash. The run's working directory is an empty private folder. Your own
    Claude Code setup stays out (`--setting-sources ""`,
    `--disable-slash-commands`): none of your plugins, hooks, MCP servers or
    `bypassPermissions`. Connectors you did not switch on for the Assistant
@@ -96,6 +99,57 @@ Every rule here is in code and in a test.
     them.
 12. **Notifications carry no content.** "Your morning brief is ready (4)",
     never a sender or a subject: a phone or a lock screen may show them.
+13. **Its terminal, behind the same gate** (0.5; `core/inspect.rs`,
+    `daemon/assistant.rs` `run_tool`). "No shell" became: no shell of its
+    own, and every command through one tool whose decision is in the daemon,
+    never in the model:
+    - **Refused everywhere, before the tool runs** (the gate already, and the
+      tool again): `shell::assess`'s Refused list (wiping a disk or home, a
+      partial upgrade, writing ewe.conf, printing a password manager's
+      values), Shaun's own switches (`ewe-companion` other than `status`, its
+      store and socket), another agent (`claude`, `codex`, `opencode` …), and
+      any command that names keys, keyrings, password stores or browser
+      data (`~/.ssh`, `~/.gnupg`, `keyrings`, `.kdbx`, `/etc/shadow`,
+      `/proc/*/environ` …): not even a card.
+    - **Runs at once: a read from the allowlist** (`inspect::auto_allowed`):
+      parsed into argv and run without a shell (no `$`, backticks, `;`,
+      `&`, redirections, globs); `pacman -Q…`/`-Ss`, `systemctl
+      status|show|list-…|is-…`, `journalctl -n ≤1000` (never `-f`),
+      `hyprctl … -j` reads, `ewe-* status`, `ewe-conf get`, `lsblk`, `df`,
+      `free`, `uname`, `ip -j addr|link|route`, `sensors`, `nmcli` reads
+      (never `--show-secrets`), `cat`/`head`/`tail`/`ls`/`grep`/`stat` only
+      under `/proc` (never a process's), `/sys`, `/etc` (never shadow,
+      sudoers, keys, VPN or Wi-Fi secrets) and a short list of your settings
+      folders (`~/.config/hypr`, `kitty` …; never `ewe.conf` whole); a pipe
+      only into a filter that reads stdin (`grep`, `head`, `wc`, `sort` …).
+      The paths are checked again after symlinks. Nothing on the list
+      reaches the network, and a second check (`network_capable`) refuses
+      the auto-run of anything that could.
+    - **Everything else is a card** with the exact command, its folder, the
+      assistant's reason (marked as its words) and the house guard's risk;
+      **Allow once** or **Deny**, never Always. A command that needs a
+      person (`sudo`, a prompt) gets **Open in terminal** only: kitty runs
+      it watched (`script`), you type the password there, and the model
+      gets the end and the last lines. A network-capable command is never
+      auto-run, and its card says it can reach the internet. An injected
+      "run this" in a mail still meets that card.
+    - **In a brief, a check-in or a setup check, nothing but reads run**:
+      any other command becomes a suggestion row with Run, for you to run
+      or not (`assistant_items.command`, or a setup idea).
+    - **Output to the model** is its last 8 KB, cleaned (`core/redact.rs`:
+      known token shapes, `secret: value` lines, card numbers, long
+      random-looking words), and marked as data.
+    - **Budgets**: 20 commands a run; 30 s for a read, 10 minutes for an
+      allowed command, 30 minutes for a watched terminal; the tool answers
+      "still running as job …" after two minutes, and `mcp__shaun__job`
+      shows a job of its own run only.
+    - **Off and Pause stop its commands** (their process groups, a
+      terminal's wrapper too), and so does the run's end.
+    - **The log** keeps the tool, its kind (inspect · command · terminal) and
+      the decision (allowed · refused · suggested · asked-allowed ·
+      asked-terminal · asked-denied · asked-timeout · over-budget), never
+      the command or its output. A command's output lives in the runtime
+      dir (tmpfs, 0700), cleaned, for three hours.
 
 ## The parts
 
@@ -115,12 +169,32 @@ Every rule here is in code and in a test.
   (spawn, stream, budgets, stop), the gate, suggestions, the chat's words,
   the CLI verb.
 - `ewe-companion mcp`: a std-only MCP server over stdio. Tools: `approve`
-  (the permission prompt tool), `facts`, `suggest`. Each call is one socket
-  request with the run's token.
+  (the permission prompt tool), `facts`, `suggest`, and since 0.5 `run`
+  and `job` (the Assistant's terminal). Each call is one socket request
+  with the run's token.
+- `companion-core/inspect.rs` (pure): the read-only allowlist, the
+  network check, what the Assistant may never run.
+  `companion-core/redact.rs`: secrets out of command output.
+- `ewe-companiond/jobs.rs`: commands it runs (its own process group, the
+  last 64 KB kept, Stop), a watched terminal, the argv pipeline for reads.
+- Store migration `005_advisor.sql`: `assistant_items.command` (a suggestion
+  that is a command), and the setup ideas' tables.
 - Store migration `004_assistant.sql`: `assistant_kv`, `assistant_routines`,
   `assistant_runs`, `assistant_items`, `assistant_rules`, `assistant_audit`.
 
 ## Protocol (additions; PROTOCOL.md is the contract)
+
+### The setup check (0.5)
+
+After ewe is installed or updated, Shaun looks at this computer
+("What you can do", PROTOCOL.md `state.advice`). When the Assistant is on,
+it then starts a run of kind `setup` (read-only, 5 minutes): `facts` holds a
+Setup part (the machine's non-secret facts and Shaun's ideas by id), it may
+look closer with read-only commands, and `suggest` with `advice: <id>` says
+one of Shaun's ideas better (its title and words only: the action stays
+Shaun's), or with `command` / `page` adds its own (a command is checked like
+any proposal and only ever runs from your Run click). A setup check cannot
+read or send mail.
 
 ### `state.assistant`
 
@@ -133,7 +207,7 @@ Every rule here is in code and in a test.
   "running": [{"id": "r1", "kind": "task", "title": "Find flights to Tbilisi", "started_ms": 0, "step": "Reading Gmail"}],
   "brief": {"id": "r2", "at_ms": 0, "summary": "…", "items": [{"title": "…", "detail": "…", "urgent": false}]},
   "checkin": {"id": "r3", "at_ms": 0, "summary": "…", "items": []},
-  "suggestions": [{"id": "i1", "title": "Reply to Ana about Friday", "detail": "…", "prompt": "Draft a reply to …"}],
+  "suggestions": [{"id": "i1", "title": "Reply to Ana about Friday", "detail": "…", "prompt": "Draft a reply to …", "command": null}],
   "recent": [{"id": "r4", "kind": "task", "title": "…", "status": "done", "ended_ms": 0, "summary": "…"}],
   "routines": [{"id": "o1", "title": "List what I committed to", "when": "Fridays at 15:00", "enabled": true, "next_ms": 0}],
   "connectors": [{"name": "Gmail", "on": true}, {"name": "Miro", "on": false}],
@@ -142,6 +216,9 @@ Every rule here is in code and in a test.
 ```
 
 `reason` says why it is not ready ("Claude Code is not installed").
+A suggestion with `command` (0.5) is a shell command: its Do it shows the
+command with Run in the chat (it runs only on that click, with the
+Assistant on or off).
 `brief` is today's latest brief (null before one ran today); `checkin` is
 today's latest check-in that found something. Everything here is shown on
 the island only.
@@ -178,7 +255,11 @@ the island only.
              {"id": "always", "label": "Always allow", "style": "ghost", "hint": "Gmail: save a draft"}]}
 ```
 
-`always` is offered only when `private` is true. A card stays until a
+`always` is offered only when `private` is true. A command card (0.5)
+has `payload.command: true`, `app: "Terminal"`, the fields Command, Folder,
+Why (the assistant's words), Risk and Network, and the actions `allow`
+("Allow once"; left out when it needs a terminal), `terminal` ("Open in
+terminal") and `deny`; never `always`. A card stays until a
 click, the run's stop, or 30 minutes (then Deny); the lock screen does not
 refuse it (it is hidden under the lock), and a missing island does not
 either (the next island gets it in `state.pending`). The answer is the
@@ -191,8 +272,10 @@ usual `card.answer {id, action}`.
 Code starts (stdio JSON-RPC, like `hook`, the other exception to JSON-out).
 
 Daemon verbs: `assistant` (`{act, …}` as above, plus `log`, `status`),
-`assistant.gate` / `assistant.facts` / `assistant.suggest` (each needs a
-live run's `token`).
+`assistant.gate` / `assistant.facts` / `assistant.suggest` and, since 0.5,
+`assistant.run {command, why, folder?}` / `assistant.job {id}` (each needs a
+live run's `token`). `suggest` takes `request`, or `command`, or `page`, and
+in a setup run `advice`.
 
 ### Chat words (matched before the command catalog, never by a model)
 

@@ -29,3 +29,7 @@ jobs:
       # drafts only, the kill switch, no content in logs (a fake claude starts
       # the real `ewe-companion mcp`; never a real login)
       - run: tests/assistant.sh
+      # "What you can do" (the setup ideas) and watched commands: Do it with
+      # Undo, jobs, a watched terminal that never keeps a typed password
+      # (fakes for ewe-game, ewe-power, ewe-conf, hyprctl, fwupdmgr)
+      - run: tests/advisor.sh
