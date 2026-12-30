@@ -42,10 +42,10 @@ keys: theme, appearance, color scheme, colour scheme, scheme, accent, accent col
 open: settings appearance
 Settings → Appearance: Scheme picks the colours (Ewe Dark, Ewe Light, an imported scheme, or "From wallpaper", which makes one from your wallpaper), Accent color picks the highlight, and Look sets Corners, Density and Outlines. Light mode is Ewe Light (or any light scheme): the bar, ewe's apps, GTK and Qt apps, kitty, Zed and the browser all follow, and the lock screen stays dark. From a terminal: `ewe-theme scheme apply ewe-light`, or `ewe-theme scheme from-wallpaper --apply`.
 
-## Make the bar see-through (Glass)
+## Make the desktop see-through (Glass)
 keys: glass, transparent, transparency, translucent, blur, see-through, bar opacity, frosted, opacity
 open: settings appearance
-Settings → Appearance → Glass. The Glass switch turns it on (80 % the first time, your last value after that), and Opacity, shown once Glass is on, sets how solid the bar, the dock and the lock card are. App blur and Window transparency, under Windows on the same page, are separate switches for app windows.
+Settings → Appearance → Glass. The Glass switch turns it on (80 % the first time, your last value after that), and Opacity, shown once Glass is on, sets how solid the bar, the dock, the lock card and every panel are (Quick settings, menus, notifications, me). Panels never go below 50 %, so you can still read them; dialogs, Welcome and the Overview stay solid. Before ewe 0.60 only the bar, the dock and the lock card followed it. App blur and Window transparency, under Windows on the same page, are separate switches for app windows.
 
 ## Animations and motion
 keys: animation, motion, reduce motion, slow animations, fast animations, transitions, turn off animations, effects
@@ -144,9 +144,9 @@ open: settings input
 Settings → Keyboard and mouse: Pointer speed and Scroll speed for the mouse; Tap to click, Natural scrolling, Turn off while typing, Tap and drag and the touchpad's own scroll speed. The pointer's size and colour are in Cursor, on the same page.
 
 ## Cursor size and colour
-keys: cursor size, cursor colour, cursor color, bigger cursor, cursor bigger, big cursor, pointer size, mouse pointer size, pointer colour, black cursor, white cursor
+keys: cursor size, cursor colour, cursor color, bigger cursor, cursor bigger, big cursor, pointer size, mouse pointer size, pointer colour, black cursor, white cursor, click effect, click animation, pointer shrinks, cursor shrinks
 open: settings input
-Settings → Keyboard and mouse → Cursor: Cursor size (24 up to 96 pixels) and Cursor color (Automatic is white with a dark scheme and black with a light one; or always White, or always Black). Apps that were already open use the new cursor after they restart. Since ewe 0.42.
+Settings → Keyboard and mouse → Cursor: Cursor size (24 up to 96 pixels) and Cursor color (Automatic is white with a dark scheme and black with a light one; or always White, or always Black). Apps that were already open use the new cursor after they restart. Since ewe 0.42. Click effect, on the same card since ewe 0.60, makes the pointer shrink a little while you press a button; turn it off there. It stays still in games, with Reduce motion, and in apps that draw their own pointer.
 
 ## Update the system
 keys: update, upgrade, system update, pacman, update ewe, new version, packages update
