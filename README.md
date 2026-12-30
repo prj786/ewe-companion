@@ -265,7 +265,7 @@ the answer depends on this computer, the model looks it up first (what
 uses the CPU, what fills the disk) and answers from what it found; one
 reply can do up to three things, with one Undo.
 
-**Status: 0.5.1-beta (2026-12-30, with the island 0.9.1 in ewe 0.59: the apps by their plain names, and "ewe Settings" still understood). Before it, 0.5.0-beta (2026-12-14, with the island 0.9.0 in ewe 0.57: "What you can do" setup ideas after install and every update, watched commands and terminals, the Assistant's sandboxed terminal). Before it, 0.4.0-beta (2026-12-12, with the island 0.8.0 in ewe 0.56: Shaun's Assistant, Claude Duet's powers behind one gate, `docs/ASSISTANT.md`). Before it, 0.3.0-beta (2026-11-21, with the island 0.7.0 in ewe 0.47:
+**Status: 0.5.2-beta (2026-12-30, with the island 0.10.0 in ewe 0.60: it is glass like the rest of the desktop, and Shaun knows about that and the click effect). Before it, 0.5.1-beta (2026-12-30, with the island 0.9.1 in ewe 0.59: the apps by their plain names, and "ewe Settings" still understood). Before it, 0.5.0-beta (2026-12-14, with the island 0.9.0 in ewe 0.57: "What you can do" setup ideas after install and every update, watched commands and terminals, the Assistant's sandboxed terminal). Before it, 0.4.0-beta (2026-12-12, with the island 0.8.0 in ewe 0.56: Shaun's Assistant, Claude Duet's powers behind one gate, `docs/ASSISTANT.md`). Before it, 0.3.0-beta (2026-11-21, with the island 0.7.0 in ewe 0.47:
 faster, wiser, knowledge 2.0), P1 and P2 working, plus P2.5 (the notch, the home
 panel, the chat groundwork), P2.6 (the notch fixes, the ewe knowledge pack),
 P2.7 (apps and folders), P2.8 (it runs what it suggests, on a click),

@@ -2171,7 +2171,9 @@ Run `project-map/.vault/vault-check.sh --diagrams` after each.
   wallpaper (its exclusive zone keeps windows out), the notch over windows,
   so the plain blur showed the window under the notch (bar 16, notch 13 over
   a terminal on the owner's laptop; 12 against 52 over a light page in the
-  harness). The blur rule is `xray` now: both blur the wallpaper and match
+  harness). (Until ewe 0.60: since 2026-12-30 the owner wants one Glass
+  everywhere, the notch blurs what is behind it like the dock, and the plugin
+  has no blur rule of its own.) The blur rule is `xray` now: both blur the wallpaper and match
   to the level. The fill is also clipped at the bar's edge: with xray, any
   half-covered row over the bar shows as a seam.
 - **The name is Shaun** (owner, 2026-10-17): the notch's word, the

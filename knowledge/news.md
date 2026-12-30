@@ -14,6 +14,10 @@
      only: the companion picks the topic for the installed version itself.
      Comments never reach a model. -->
 
+## What's new in ewe 0.60
+keys: ewe 0.60, version 0.60, 0.60 update
+Released 30 December 2026 as ewe 0.60.0-beta, with Settings 0.31 and Shaun 0.5.2. Glass covers the whole desktop: with it on, Quick settings, menus, notifications, plugin panels and Shaun are see-through and blurred like the bar and the dock, all from the one Opacity slider, and never below 50 % so they stay readable. Dialogs, Welcome and the Overview stay solid. The pointer shrinks a little while you press a mouse button (Settings, Keyboard and mouse, Cursor, Click effect turns it off). Icons in the dock answer the pointer: the logo's windows part, a letter comes out of its envelope, a key turns; the icon itself keeps its size.
+
 ## What's new in ewe 0.59
 keys: ewe 0.59, version 0.59, 0.59 update
 Released 30 December 2026 as ewe 0.59.0-beta. ewe has a new logo: a sheep made of five tiled windows. The windows are your desktop, the head is ewe and its own apps and wears your accent colour, and the earring stands for plugins. While the computer starts, one square splits into the windows and grows a head and an earring, then folds back and starts again until the desktop is ready. ewe's own apps go by their plain names: Settings, Sync, Files, Player, Viewer, Web, Safe, Mail and Mobile, without "ewe" in front. They wear the icons of the Papirus set, like your other apps. Nothing moved: your settings, passwords and mail are where they were, and searching the launcher for "ewe" still finds them.
