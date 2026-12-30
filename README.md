@@ -12,15 +12,15 @@ app ("open ewe files", "open the browser") and opens apps in a folder ("open
 kitty in documents", "open documents in ewe files", "open zed in ewe-companion").
 Plain commands work with no AI.
 
-It works with ewe Safe and ewe Browser, and finds your files:
+It works with Safe and ewe Browser, and finds your files:
 
-- **ewe Safe** (ewe's password manager): "copy my GitHub password", "copy my
+- **Safe** (ewe's password manager): "copy my GitHub password", "copy my
   GitHub username", "copy my GitHub code", "log me in to GitHub", "lock my
   safe", "unlock my safe", "is my safe synced?", "how many passwords do I
-  have?". ewe Safe copies the password itself and clears the clipboard later;
+  have?". Safe copies the password itself and clears the clipboard later;
   the companion never sees it. When several logins fit, the island lists
   them (title, username) and a click copies the one you pick. A locked safe
-  offers **Unlock ewe Safe**: you type the master password in ewe Safe's own
+  offers **Unlock Safe**: you type the master password in Safe's own
   window, never in the chat, and the copy happens right after. Logins'
   names are shown on the island only: they never go to an AI and are never
   stored.
@@ -96,17 +96,17 @@ It works with ewe Safe and ewe Browser, and finds your files:
 - **Two things at once** (0.3): "dnd on and set a timer for 25 minutes",
   "mute, then lock the screen": up to three, with one Undo for all of
   them. And small typos are forgiven: "opne firefox", "volme 50".
-- **Music and links in ewe Player** (0.3, ewe-apps): "play jazz from my
-  music", "play my massive attack" (your library: ewe Player's own index,
+- **Music and links in Player** (0.3, ewe-apps): "play jazz from my
+  music", "play my massive attack" (your library: Player's own index,
   else ~/Music by name), "play this link" (the video or song link you
   copied: YouTube, Twitch, news sites like the BBC and many others; not
   Vimeo, which locks its videos), "play https://…", "what's
   playing" (with Pause). "Play …" without "my" still asks ewe Browser.
 - **Why won't this play?** (0.3): the file or link you copied, or what
-  ewe Player has open, or "why won't ~/Videos/film.mkv play": its format
+  Player has open, or "why won't ~/Videos/film.mkv play": its format
   and codecs in words, whether this computer can decode them, and the fix
   (gst-libav in Komble) or **Open with another app**. A YouTube link is a
-  web page: **Play in ewe Player**.
+  web page: **Play in Player**.
 - **Your own notes** (0.3): Markdown or text files in `~/Documents/Shaun`
   are searched like ewe's guide, offline: "where is the printer" finds the
   note that says so. "Learn this: …" or "remember for later: …" writes one
@@ -121,12 +121,12 @@ It works with ewe Safe and ewe Browser, and finds your files:
   "what's new in ewe 0.44": the notes of the ewe you have, in plain words.
 - **Languages** (0.3): "switch to georgian keyboard", "russian keyboard",
   "next layout" (your own layouts, with Undo); "add japanese typing"
-  (`ewe-ime add mozc` with Run when it is installed, else ewe Settings →
+  (`ewe-ime add mozc` with Run when it is installed, else Settings →
   Keyboard and mouse); "translate this" (what you copied, with an AI).
   Ask in your own language and an AI answers in it; without one, answers
   are English.
 - **Files** (0.3): "find the pdf about the lease" also asks plocate, so a
-  file deep down still turns up; **Show in folder** opens ewe Files with
+  file deep down still turns up; **Show in folder** opens Files with
   it selected.
 - **Asked first** (shown with Run, never run by the matcher): "dark mode" /
   "switch to light mode" (`ewe-theme scheme apply …`), "show the dock on
@@ -236,8 +236,8 @@ in its panel, each one sentence about this machine with one button: a
 quieter game mode on a laptop set to Ultra, a frame cap for a display
 without variable refresh, games full screen, quiet power limits, MangoHud
 or ntsync when Steam is here, a battery charge limit, a display below its
-best refresh rate, a nearly full disk, waiting updates and firmware, ewe
-Safe or ewe Sync not set up yet. A setting changes through ewe-conf with
+best refresh rate, a nearly full disk, waiting updates and firmware,
+Safe or Sync not set up yet. A setting changes through ewe-conf with
 **Undo**; a page opens; a command is shown with **Run** first. **Not now**
 hides one until the next look; **Don't suggest again** hides it for good
 ("suggest everything again" brings them back). Ask any time: "what can I
@@ -248,7 +248,7 @@ anything and without reading your mail or messages.
 
 It knows ewe. A knowledge pack built into the daemon covers the apps and
 their pages, the shortcuts, how to do everyday things, what to do when
-something is wrong, ewe Safe, ewe Browser, and every ewe command-line tool
+something is wrong, Safe, ewe Browser, and every ewe command-line tool
 (`ewe-conf`, `ewe-theme`, `ewe-plugin`, `ewe-bt`, `ewe-safe`,
 `ewe-browser`, `komble`, `qs ipc` …). "How do I change my wallpaper?" is answered with no AI
 at all, with a button that opens the place. Other questions go to whoever
@@ -265,23 +265,23 @@ the answer depends on this computer, the model looks it up first (what
 uses the CPU, what fills the disk) and answers from what it found; one
 reply can do up to three things, with one Undo.
 
-**Status: 0.5.0-beta (2026-12-14, with the island 0.9.0 in ewe 0.57: "What you can do" setup ideas after install and every update, watched commands and terminals, the Assistant's sandboxed terminal). Before it, 0.4.0-beta (2026-12-12, with the island 0.8.0 in ewe 0.56: Shaun's Assistant, Claude Duet's powers behind one gate, `docs/ASSISTANT.md`). Before it, 0.3.0-beta (2026-11-21, with the island 0.7.0 in ewe 0.47:
+**Status: 0.5.1-beta (2026-12-30, with the island 0.9.1 in ewe 0.59: the apps by their plain names, and "ewe Settings" still understood). Before it, 0.5.0-beta (2026-12-14, with the island 0.9.0 in ewe 0.57: "What you can do" setup ideas after install and every update, watched commands and terminals, the Assistant's sandboxed terminal). Before it, 0.4.0-beta (2026-12-12, with the island 0.8.0 in ewe 0.56: Shaun's Assistant, Claude Duet's powers behind one gate, `docs/ASSISTANT.md`). Before it, 0.3.0-beta (2026-11-21, with the island 0.7.0 in ewe 0.47:
 faster, wiser, knowledge 2.0), P1 and P2 working, plus P2.5 (the notch, the home
 panel, the chat groundwork), P2.6 (the notch fixes, the ewe knowledge pack),
 P2.7 (apps and folders), P2.8 (it runs what it suggests, on a click),
-2026-10-14, and P2.9 (ewe Safe, ewe Browser, the finder), 2026-10-15. First
+2026-10-14, and P2.9 (Safe, ewe Browser, the finder), 2026-10-15. First
 release 2026-10-17: the `ewe-companion` package in the [ewe] repository,
 and the island (plugin `ewe.companion` 0.4.0) in ewe 0.29.0-beta's
 plugins. Wave 2 (2026-10-18, P2.10: a site's search, more of the browser,
 the desktop's switches, timers, sums, the CLI knowledge) shipped as
 0.2.0-beta the same day. 0.2.2-beta (2026-11-01) names the other apps
-the way the desktop now does: ewe Settings, ewe Sync, ewe Browser, ewe
-Safe and ewe Cast. 0.2.3-beta (2026-11-01) knows ewe 0.39's UI revamp:
+the way the desktop now does: Settings, Sync, ewe Browser,
+Safe and Cast. 0.2.3-beta (2026-11-01) knows ewe 0.39's UI revamp:
 Quick settings without the rail, the System monitor in the bar, Komble's
-plugin sheet, ewe Settings' four groups, ewe Sync's words, ewe Browser's
-save prompt and ewe Safe as the SSH gate. 0.2.4-beta (2026-11-08) hands
+plugin sheet, Settings' four groups, Sync's words, ewe Browser's
+save prompt and Safe as the SSH gate. 0.2.4-beta (2026-11-08) hands
 "game mode" to ewe's own (`ewe-game`, ewe 0.42): one mode for the
-tile, ewe Settings and Shaun, with Undo. 0.3.0-beta (released
+tile, Settings and Shaun, with Undo. 0.3.0-beta (released
 2026-11-21) is faster and wiser: Claude Code lean and started ahead of the
 question, answers that stream in, the time and this computer's state for
 the model, look-ups, up to three things at once; and new things to ask:
@@ -290,7 +290,7 @@ network, windows and workspaces, and what you tell it to remember. Its
 knowledge 2.0 (2026-11-21, released with 0.3.0-beta) follows ewe to 0.47 with a test
 that fails when something ewe ships has no topic, knows what is new in each
 release, searches better, reads the ArchWiki, manuals and your own notes
-offline, and plays your music and links in ewe Player, says why something
+offline, and plays your music and links in Player, says why something
 will not play, switches keyboard languages, translates, and moves the dock
 or folds the bar when you ask.**
 
@@ -328,7 +328,7 @@ ewe-companion ask "volume 60"            # a command, no AI needed
 ewe-companion ask "open kitty in documents"    # an app in a folder
 ewe-companion ask '$ df -h'                    # a command, offered with a token
 ewe-companion debug confirm <token>            # (debug daemon) the Run click
-ewe-companion ask "copy my GitHub password"    # ewe Safe copies it; the reply never holds it
+ewe-companion ask "copy my GitHub password"    # Safe copies it; the reply never holds it
 ewe-companion ask "find pdfs about tax"        # the finder: rows on the island
 ewe-companion find resume                      # the finder's paths, as JSON
 ewe-companion ask "search men's shoes on zara"  # the site's own search, in ewe Browser
@@ -352,8 +352,8 @@ plugin.
 ## The knowledge pack
 
 `knowledge/*.md` is user-facing text about ewe, researched from the repos
-(checked 2026-11-21 against ewe 0.45, ewe Settings 0.25, Komble 0.23, ewe
-Sync 0.17, ewe Browser 0.8, ewe Safe 0.5, ewe apps 0.1, and the wave plan
+(checked 2026-11-21 against ewe 0.45, Settings 0.25, Komble 0.23,
+Sync 0.17, ewe Browser 0.8, Safe 0.5, ewe apps 0.1, and the wave plan
 for ewe 0.46); `cli.md` covers every ewe command-line tool, `media.md` and
 `languages.md` this wave's formats and languages, `news.md` every release
 since 0.38. A topic is a
@@ -373,7 +373,7 @@ and never reach a model.
   tool, app and built-in plugin; a unit test fails until each has one.
 - **It is searched with BM25** over each topic's keys, title and text, with
   synonyms and typos; a key phrase said whole answers with no AI.
-- **ewe Settings opens the page** (0.24 and later), so "Open ewe Settings"
+- **Settings opens the page** (0.24 and later), so "Open Settings"
   lands where the answer says. Komble and Quick settings pages open too.
 
 What a provider is told: the primer (the same every time, so it can be
@@ -406,7 +406,7 @@ machine.
 - **It runs as you, unsandboxed,** like every ewe plugin. Any process
   running as you can talk to its socket, as it can already drive your
   session.
-- **It never sees a password.** It only asks ewe Safe to copy one (`ewe-safe
+- **It never sees a password.** It only asks Safe to copy one (`ewe-safe
   copy`), and never fills a login itself: the fill stays your click in the
   browser, or `Super+P`.
 - **The finder is by name only.** It does not read what is inside your
@@ -417,7 +417,7 @@ machine.
   are English; an AI you set up answers in the question's language.
 - **The ArchWiki is a snapshot** (arch-wiki-lite, refreshed with the
   package); "Open the page" goes online unless arch-wiki-docs is installed.
-- **Playing links and HEIC photos need ewe 0.46's apps** (ewe Player with
+- **Playing links and HEIC photos need ewe 0.46's apps** (Player with
   yt-dlp). "Add japanese typing" needs ewe 0.46's `ewe-ime`; before that it
   says to update.
 - **Browser history, tabs, the page and "play" from your library need ewe
@@ -462,7 +462,7 @@ every way to check one.
 ```sh
 cargo test && cargo clippy --all-targets -- -D warnings
 tests/chat.sh && tests/relay-failsafe.sh   # the chat path; the relay's fail-safes
-tests/canary.sh                            # names stay local: ewe Safe's names reach no model, log or store
+tests/canary.sh                            # names stay local: Safe's names reach no model, log or store
 tests/island.sh up --scale 1.8             # the island in ewe's nested harness
 tests/island.sh ctl debug card permission  # a card to look at
 tests/island.sh shot card                  # → /tmp/ewe-companion-island/card.png
@@ -473,7 +473,7 @@ tests/island.sh down
 sandboxed nested shell, with a virtual mouse for hovers and clicks and a
 scratch Claude Code project for real hook runs. The debug daemon still runs
 commands on this machine (volume, brightness, a Run click), and hooks are
-never tested against your real `~/.claude`. ewe Safe and ewe Browser are the
+never tested against your real `~/.claude`. Safe and ewe Browser are the
 fakes in `tests/fakes/` there and in every test: never your real safe or
 browser.
 

@@ -5,7 +5,7 @@
  "items": [
   {
    "kind": "settings page",
-   "name": "ewe Settings → Appearance",
+   "name": "Settings → Appearance",
    "page": "appearance",
    "terms": [
     "Appearance"
@@ -13,7 +13,7 @@
   },
   {
    "kind": "settings page",
-   "name": "ewe Settings → Wallpaper",
+   "name": "Settings → Wallpaper",
    "page": "wallpaper",
    "terms": [
     "Wallpaper"
@@ -21,7 +21,7 @@
   },
   {
    "kind": "settings page",
-   "name": "ewe Settings → Animations",
+   "name": "Settings → Animations",
    "page": "animations",
    "terms": [
     "Animations"
@@ -29,7 +29,7 @@
   },
   {
    "kind": "settings page",
-   "name": "ewe Settings → Accessibility",
+   "name": "Settings → Accessibility",
    "page": "accessibility",
    "terms": [
     "Accessibility"
@@ -37,7 +37,7 @@
   },
   {
    "kind": "settings page",
-   "name": "ewe Settings → Layout",
+   "name": "Settings → Layout",
    "page": "layout",
    "terms": [
     "Layout"
@@ -45,7 +45,7 @@
   },
   {
    "kind": "settings page",
-   "name": "ewe Settings → Window rules",
+   "name": "Settings → Window rules",
    "page": "windowrules",
    "terms": [
     "Window rules"
@@ -53,7 +53,7 @@
   },
   {
    "kind": "settings page",
-   "name": "ewe Settings → Displays",
+   "name": "Settings → Displays",
    "page": "displays",
    "terms": [
     "Displays"
@@ -61,7 +61,7 @@
   },
   {
    "kind": "settings page",
-   "name": "ewe Settings → Startup apps",
+   "name": "Settings → Startup apps",
    "page": "startup",
    "terms": [
     "Startup apps"
@@ -69,7 +69,7 @@
   },
   {
    "kind": "settings page",
-   "name": "ewe Settings → Keyboard shortcuts",
+   "name": "Settings → Keyboard shortcuts",
    "page": "shortcuts",
    "terms": [
     "Keyboard shortcuts"
@@ -77,7 +77,7 @@
   },
   {
    "kind": "settings page",
-   "name": "ewe Settings → Network",
+   "name": "Settings → Network",
    "page": "network",
    "terms": [
     "Network"
@@ -85,7 +85,7 @@
   },
   {
    "kind": "settings page",
-   "name": "ewe Settings → Bluetooth",
+   "name": "Settings → Bluetooth",
    "page": "bluetooth",
    "terms": [
     "Bluetooth"
@@ -93,7 +93,7 @@
   },
   {
    "kind": "settings page",
-   "name": "ewe Settings → Keyboard and mouse",
+   "name": "Settings → Keyboard and mouse",
    "page": "input",
    "terms": [
     "Keyboard and mouse"
@@ -101,7 +101,7 @@
   },
   {
    "kind": "settings page",
-   "name": "ewe Settings → Power",
+   "name": "Settings → Power",
    "page": "power",
    "terms": [
     "Power"
@@ -109,7 +109,7 @@
   },
   {
    "kind": "settings page",
-   "name": "ewe Settings → Screensaver",
+   "name": "Settings → Screensaver",
    "page": "saver",
    "terms": [
     "Screensaver"
@@ -117,7 +117,7 @@
   },
   {
    "kind": "settings page",
-   "name": "ewe Settings → Default apps",
+   "name": "Settings → Default apps",
    "page": "defaults",
    "terms": [
     "Default apps"
@@ -125,7 +125,7 @@
   },
   {
    "kind": "settings page",
-   "name": "ewe Settings → Time and place",
+   "name": "Settings → Time and place",
    "page": "time",
    "terms": [
     "time and place",
@@ -134,7 +134,7 @@
   },
   {
    "kind": "settings page",
-   "name": "ewe Settings → Language",
+   "name": "Settings → Language",
    "page": "language",
    "terms": [
     "Language"
@@ -142,7 +142,7 @@
   },
   {
    "kind": "settings page",
-   "name": "ewe Settings → User",
+   "name": "Settings → User",
    "page": "user",
    "terms": [
     "User"
@@ -150,7 +150,7 @@
   },
   {
    "kind": "settings page",
-   "name": "ewe Settings → About this computer",
+   "name": "Settings → About this computer",
    "page": "system",
    "terms": [
     "about this computer",
@@ -349,18 +349,18 @@
   },
   {
    "kind": "app",
-   "name": "ewe Settings",
+   "name": "Settings",
    "repo": "ewe-settings",
    "terms": [
-    "ewe Settings"
+    "Settings"
    ]
   },
   {
    "kind": "app",
-   "name": "ewe Sync",
+   "name": "Sync",
    "repo": "ewe-sync",
    "terms": [
-    "ewe Sync"
+    "Sync"
    ]
   },
   {
@@ -381,26 +381,26 @@
   },
   {
    "kind": "app",
-   "name": "ewe Files",
+   "name": "Files",
    "repo": "ewe-apps",
    "terms": [
-    "ewe Files"
+    "Files"
    ]
   },
   {
    "kind": "app",
-   "name": "ewe Player",
+   "name": "Player",
    "repo": "ewe-apps",
    "terms": [
-    "ewe Player"
+    "Player"
    ]
   },
   {
    "kind": "app",
-   "name": "ewe Viewer",
+   "name": "Viewer",
    "repo": "ewe-apps",
    "terms": [
-    "ewe Viewer"
+    "Viewer"
    ]
   },
   {
@@ -413,7 +413,7 @@
   },
   {
    "kind": "app",
-   "name": "ewe Safe",
+   "name": "Safe",
    "repo": "ewe-safe",
    "terms": [
     "ewe safe",
@@ -503,7 +503,7 @@
   },
   {
    "kind": "plugin",
-   "name": "ewe Safe",
+   "name": "Safe",
    "id": "ewe.safe",
    "terms": [
     "ewe safe",

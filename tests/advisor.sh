@@ -2,7 +2,7 @@
 # tests/advisor.sh: "What you can do" (the setup ideas) and watched commands
 # end to end, against fakes only: ewe-game, ewe-power, ewe-conf, hyprctl,
 # fwupdmgr, notify-send and ewe-safe from tests/fakes/, presence shims for
-# Steam, MangoHud and ewe Sync, a fake /sys, /proc and /usr/lib/modules
+# Steam, MangoHud and Sync, a fake /sys, /proc and /usr/lib/modules
 # ($EWE_COMPANION_ROOT), a fake deployed ewe ($EWE_HOME/VERSION), and a
 # scripted island (tests/fake-island.py --do) that runs a watched terminal
 # the way Service.qml does, without kitty. What it proves:

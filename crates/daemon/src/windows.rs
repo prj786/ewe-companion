@@ -143,15 +143,15 @@ pub async fn workspace(a: &Value, hypr: &str) -> Outcome {
 // ── windows ─────────────────────────────────────────────────────────────────
 
 /// An app's name as people know it, from its class: `org.mozilla.firefox`
-/// → Firefox, `ewe-settings` → ewe Settings.
+/// → Firefox, `ewe-settings` → Settings.
 pub fn app_name(class: &str) -> String {
     let c = class.trim();
     let low = c.to_lowercase();
     let known = match low.as_str() {
-        "ewe-settings" => Some("ewe Settings"),
+        "ewe-settings" => Some("Settings"),
         "ewe-browser" => Some("ewe Browser"),
-        "ewe-safe" => Some("ewe Safe"),
-        "ewe-sync" => Some("ewe Sync"),
+        "ewe-safe" => Some("Safe"),
+        "ewe-sync" => Some("Sync"),
         "komble" | "komble-arch" => Some("Komble"),
         "code" | "code-oss" | "code-url-handler" => Some("VS Code"),
         "google-chrome" | "chrome" => Some("Chrome"),
@@ -657,7 +657,7 @@ mod tests {
     fn apps_go_by_their_class() {
         assert_eq!(app_name("org.mozilla.firefox"), "Firefox");
         assert_eq!(app_name("firefox"), "Firefox");
-        assert_eq!(app_name("ewe-settings"), "ewe Settings");
+        assert_eq!(app_name("ewe-settings"), "Settings");
         assert_eq!(app_name("kitty"), "kitty");
         let ff = json!({"class": "firefox", "initialClass": "firefox"});
         assert!(fits(&ff, "firefox"));

@@ -3,7 +3,7 @@
 # with their release notes, so a person (or an agent) can write the plain
 # words. The notes are written by hand on purpose: release notes are for
 # developers ("vendor the plugin, bump the ledger"), a news topic is for the
-# user ("ewe Player plays YouTube links").
+# user ("Player plays YouTube links").
 #
 #   scripts/news.sh            the missing releases' notes, and a skeleton to paste
 #   scripts/news.sh --check    one JSON object: {"ok": true|false, "missing": [...]}

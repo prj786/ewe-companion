@@ -3,11 +3,11 @@
 <!-- What a user can do themselves, from project-map/11-How-We-Work/
      Troubleshooting Knowledge.md, ewe/docs/TROUBLESHOOTING.md and the
      website's troubleshooting page. Developer-only fixes stay out.
-     Re-checked 2026-11-01 against ewe 0.39.0-beta, ewe Settings 0.22 and
-     ewe Sync 0.16 (no "Push anyway": the settings decision is "Use
+     Re-checked 2026-11-01 against ewe 0.39.0-beta, Settings 0.22 and
+     Sync 0.16 (no "Push anyway": the settings decision is "Use
      <name>'s settings…" or "Keep this computer's settings").
      Refreshed 2026-11-21 against ewe 0.45.0-beta and ewe apps 0.1.1 (the
-     trash is emptied in ewe Files since ewe 0.44, which dropped Nemo).
+     trash is emptied in Files since ewe 0.44, which dropped Nemo).
      Media troubles (a video that will not play, Stremio) are in media.md. -->
 
 ## Something from a plugin is missing
@@ -25,24 +25,24 @@ Log out and back in first. If it still looks old, run `ewe-setup` and log in aga
 
 ## A setting does not stick
 keys: setting not saved, setting resets, setting does not stick, settings lost, config reset, change reverted
-Change it in ewe Settings (or with `ewe-conf set …`), never in ~/.config/hypr/generated/, which is rebuilt from ewe.conf. `ewe-conf get <key>` shows what is recorded and `ewe-conf apply` applies it again.
+Change it in Settings (or with `ewe-conf set …`), never in ~/.config/hypr/generated/, which is rebuilt from ewe.conf. `ewe-conf get <key>` shows what is recorded and `ewe-conf apply` applies it again.
 
-## ewe Settings says the shell is not running
+## Settings says the shell is not running
 keys: shell not running, shell isn't running, restart shell, bar gone, bar disappeared, desktop frozen
-ewe Settings → About this computer → Restart the shell → Restart…, then Restart; your windows stay open. If the bar is just hidden, Super+Shift+B brings it back.
+Settings → About this computer → Restart the shell → Restart…, then Restart; your windows stay open. If the bar is just hidden, Super+Shift+B brings it back.
 
 ## Sync will not upload or says another computer is newer
 keys: sync conflict, sync not working, push anyway, remote newer, another machine, another computer, sync refuses, sync error, two computers changed, needs you, needs a decision
 open: sync
-Open ewe Sync: its Overview shows the problem under "Needs you". When two computers changed your settings, choose in Settings & apps: "Use <name>'s settings…" takes the other computer's, "Keep this computer's settings" keeps yours and puts them in your account (that is what Push anyway used to do; the button is gone). A file changed in two places waits under its folder in Folders: "Keep this computer's" or "Keep the account's". Give each computer its own name (ewe Settings → Network → Name on the network). `ewe-conf sync-status` says why: remote-newer means the account's copy is newer, remote-exists means the account already has settings.
+Open Sync: its Overview shows the problem under "Needs you". When two computers changed your settings, choose in Settings & apps: "Use <name>'s settings…" takes the other computer's, "Keep this computer's settings" keeps yours and puts them in your account (that is what Push anyway used to do; the button is gone). A file changed in two places waits under its folder in Folders: "Keep this computer's" or "Keep the account's". Give each computer its own name (Settings → Network → Name on the network). `ewe-conf sync-status` says why: remote-newer means the account's copy is newer, remote-exists means the account already has settings.
 
 ## The keyring keeps asking for a password
 keys: keyring, keyring password, choose password for new keyring, keyring prompt, keyring timeout, secret service
-When an app asks, it wants your login password. If a "Choose password for new keyring" window keeps coming, run `ewe-auth keyring-reset`, log out and back in, then sign in again from ewe Sync.
+When an app asks, it wants your login password. If a "Choose password for new keyring" window keeps coming, run `ewe-auth keyring-reset`, log out and back in, then sign in again from Sync.
 
 ## The sign-in page did not open
 keys: sign in browser did not open, login page not opening, cannot sign in, sign-in link
-Use "Open the sign-in page" or "Copy the link" in Welcome or ewe Sync, and finish in any browser.
+Use "Open the sign-in page" or "Copy the link" in Welcome or Sync, and finish in any browser.
 
 ## Connected, but no internet
 keys: no internet, connected but no internet, waiting for an address, no cable detected, network isn't answering, cable connected no internet, ethernet not working, wired not working, hotel wifi sign in
@@ -58,7 +58,7 @@ Forget the device on both sides and pair again, holding its pairing button until
 
 ## A black screen after plugging a monitor
 keys: black screen, screen is black, screen went black, black after, after plugging, no display, monitor not working, screen off, external monitor black, display problem
-Press Super+Shift+R: it turns every screen back on and reapplies your saved arrangement. ewe Settings → Displays → Reset displays does the same.
+Press Super+Shift+R: it turns every screen back on and reapplies your saved arrangement. Settings → Displays → Reset displays does the same.
 
 ## Apps are too big or too small on a second screen
 keys: steam too big, blurry app, app scale wrong, java app scale, xwayland scale, tiny app
@@ -91,7 +91,7 @@ Super+Q asks the window to close. When an app does not answer at all, ask me "fi
 ## The disk is full
 keys: disk full, storage full, no space, low disk space, free space, clean up, cleanup, disk space
 run: sudo paccache -rk1
-Ask me "what's eating my disk" to see what takes space. Clear pacman's package cache with `sudo paccache -rk1` (keeps one old version), empty the trash (in ewe Files, or ask me "empty the trash"), and look for big folders with `du -sh ~/* | sort -h`. I show a disk past 85 % in my panel.
+Ask me "what's eating my disk" to see what takes space. Clear pacman's package cache with `sudo paccache -rk1` (keeps one old version), empty the trash (in Files, or ask me "empty the trash"), and look for big folders with `du -sh ~/* | sort -h`. I show a disk past 85 % in my panel.
 
 ## What to send with a bug report
 keys: report bug, bug report, logs, diagnostics, status commands, help me debug

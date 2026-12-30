@@ -10,7 +10,7 @@
 //!
 //! A secret is never kept (C3): a password, a PIN or a code, a key or a
 //! token, a card or bank number, a long run of digits or a random-looking
-//! string is refused, with ewe Safe named as the place for it.
+//! string is refused, with Safe named as the place for it.
 
 use std::sync::Arc;
 
@@ -29,8 +29,7 @@ pub const MAX: usize = 100;
 const PROMPT_LINES: usize = 30;
 const PROMPT_BYTES: usize = 2048;
 
-pub const REFUSED: &str =
-    "I won't keep that: it looks like a secret. ewe Safe is the place for it.";
+pub const REFUSED: &str = "I won't keep that: it looks like a secret. Safe is the place for it.";
 
 /// What a "Forget all" button forgets: how many there were when offered.
 static FORGET_ALL: Offers<usize> = Offers::new();
@@ -87,7 +86,7 @@ const SECRET_WORDS: &[&str] = &[
     "master password",
 ];
 
-/// Does this look like something for ewe Safe, not for a model?
+/// Does this look like something for Safe, not for a model?
 pub fn looks_secret(text: &str) -> bool {
     let low = text.to_lowercase();
     // whole words and phrases: "pin" but not "spinach"

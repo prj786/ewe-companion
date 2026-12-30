@@ -1,9 +1,9 @@
-//! Media with ewe Player (ewe-apps): play from the user's own music library,
+//! Media with Player (ewe-apps): play from the user's own music library,
 //! play a link (YouTube, Twitch, the BBC and many other sites go through
 //! yt-dlp, ewe 0.46; Vimeo serves DRM or wants a sign-in, so it is said
 //! plainly instead of tried), say
 //! what is playing, and why a file or a link will not play. Also the two
-//! file acts the finder's rows use: show a file in ewe Files, open it with
+//! file acts the finder's rows use: show a file in Files, open it with
 //! another app.
 //!
 //! ewe's apps are started by the island (`do app`: the bin's name must be
@@ -31,9 +31,9 @@ use crate::{context, places};
 
 /// ewe's own apps the island may start with arguments (`do app`).
 pub const APPS: &[(&str, &str)] = &[
-    ("ewe-player", "ewe Player"),
-    ("ewe-files-app", "ewe Files"),
-    ("ewe-viewer", "ewe Viewer"),
+    ("ewe-player", "Player"),
+    ("ewe-files-app", "Files"),
+    ("ewe-viewer", "Viewer"),
 ];
 
 fn app_name(bin: &str) -> &'static str {
@@ -130,7 +130,7 @@ const AUDIO: &[&str] = &[
     "mp3", "flac", "ogg", "opus", "m4a", "aac", "wav", "wma", "alac", "aiff", "ape", "mka", "oga",
 ];
 
-/// The music root ewe Player scans: `$EWE_MUSIC_DIR`, else the xdg Music
+/// The music root Player scans: `$EWE_MUSIC_DIR`, else the xdg Music
 /// folder.
 fn music_root() -> Option<PathBuf> {
     if let Some(d) = std::env::var_os("EWE_MUSIC_DIR").filter(|d| !d.is_empty()) {
@@ -139,7 +139,7 @@ fn music_root() -> Option<PathBuf> {
     places::user_dir("MUSIC", "Music")
 }
 
-/// ewe Player's own index (`$XDG_CACHE_HOME/ewe-player/music-index.json`:
+/// Player's own index (`$XDG_CACHE_HOME/ewe-player/music-index.json`:
 /// tags read once by the app), else the music folder's files by name.
 fn library() -> Vec<Track> {
     let cache = std::env::var_os("XDG_CACHE_HOME")
@@ -268,7 +268,7 @@ fn pick(tracks: &[Track], query: &str) -> Vec<Track> {
 const PLAY_MAX: usize = 200;
 
 /// `play_local {query | path}`: these songs from the user's own music, in
-/// ewe Player.
+/// Player.
 pub async fn play_local(hub: &Arc<Hub>, a: &Value) -> Outcome {
     if let Some(p) = a.get("path").and_then(Value::as_str) {
         let Some(path) = places::resolve(p) else {
@@ -277,14 +277,14 @@ pub async fn play_local(hub: &Arc<Hub>, a: &Value) -> Outcome {
         return match start(hub, "ewe-player", vec![path.to_string_lossy().to_string()]).await {
             Ok(()) => done(
                 format!(
-                    "Playing {} in ewe Player",
+                    "Playing {} in Player",
                     path.file_name()
                         .map(|n| n.to_string_lossy())
                         .unwrap_or_default()
                 ),
                 None,
             )
-            .private("Playing a song from the music library in ewe Player."),
+            .private("Playing a song from the music library in Player."),
             Err(e) => failed(e),
         };
     }
@@ -318,8 +318,8 @@ pub async fn play_local(hub: &Arc<Hub>, a: &Value) -> Outcome {
         q.to_string()
     };
     let line = match n {
-        1 => format!("Playing {} in ewe Player", found[0].title),
-        n => format!("Playing {n} songs for {what} in ewe Player:"),
+        1 => format!("Playing {} in Player", found[0].title),
+        n => format!("Playing {n} songs for {what} in Player:"),
     };
     let rows = found
         .iter()
@@ -342,13 +342,13 @@ pub async fn play_local(hub: &Arc<Hub>, a: &Value) -> Outcome {
         ..done(line, None)
     }
     .private(format!(
-        "Playing {n} songs from the music library in ewe Player."
+        "Playing {n} songs from the music library in Player."
     ))
 }
 
 // ── a link ──────────────────────────────────────────────────────────────────
 
-/// `play_link {url?}`: a video or song link in ewe Player (the copied one
+/// `play_link {url?}`: a video or song link in Player (the copied one
 /// when none is given).
 pub async fn play_link(hub: &Arc<Hub>, a: &Value) -> Outcome {
     let url = match a.get("url").and_then(Value::as_str) {
@@ -368,7 +368,7 @@ pub async fn play_link(hub: &Arc<Hub>, a: &Value) -> Outcome {
         },
     };
     let site = site_of(&url);
-    // ewe Player answers "This video is locked" for these: say it here
+    // Player answers "This video is locked" for these: say it here
     if locked_site(&site) {
         return Outcome {
             action: Some((
@@ -379,8 +379,8 @@ pub async fn play_link(hub: &Arc<Hub>, a: &Value) -> Outcome {
         };
     }
     match start(hub, "ewe-player", vec![url.clone()]).await {
-        Ok(()) => done(format!("Playing the {site} link in ewe Player"), None)
-            .private(format!("Playing a {site} link in ewe Player.")),
+        Ok(()) => done(format!("Playing the {site} link in Player"), None)
+            .private(format!("Playing a {site} link in Player.")),
         Err(e) if context::tool("ewe-player").is_none() => Outcome {
             action: Some((
                 "Open it in the browser".into(),
@@ -392,7 +392,7 @@ pub async fn play_link(hub: &Arc<Hub>, a: &Value) -> Outcome {
     }
 }
 
-/// Sites whose videos ewe Player cannot get (ewe-apps' links map,
+/// Sites whose videos Player cannot get (ewe-apps' links map,
 /// 2026-11-21: Vimeo's anonymous player serves FairPlay DRM, vimeo.com
 /// wants a sign-in).
 fn locked_site(site: &str) -> bool {
@@ -445,12 +445,12 @@ fn site_of(url: &str) -> String {
 
 // ── what is playing ─────────────────────────────────────────────────────────
 
-/// A player's name as people say it: `ewe-player` → ewe Player,
+/// A player's name as people say it: `ewe-player` → Player,
 /// `firefox.instance_1_23` → Firefox.
 fn player_name(p: &str) -> String {
     let base = p.split('.').next().unwrap_or(p);
     match base {
-        "ewe-player" => "ewe Player".into(),
+        "ewe-player" => "Player".into(),
         "ewe-browser" | "ewe_browser" => "ewe Browser".into(),
         "spotify" => "Spotify".into(),
         "firefox" => "Firefox".into(),
@@ -469,7 +469,7 @@ fn player_name(p: &str) -> String {
 }
 
 /// `now_playing`: what plays, and where (MPRIS through playerctl; WebKit's
-/// own players are skipped: ewe Player's is `ewe-player`).
+/// own players are skipped: Player's is `ewe-player`).
 pub async fn now_playing() -> Outcome {
     let Some(list) = output("playerctl", &["--list-all"], Duration::from_secs(3)).await else {
         return done("Nothing is playing.", None).line_is_facts();
@@ -540,7 +540,7 @@ pub async fn now_playing() -> Outcome {
 // ── why will this not play ──────────────────────────────────────────────────
 
 /// What "this" is when the words name nothing: the link or path copied,
-/// else what ewe Player has open (its MPRIS url).
+/// else what Player has open (its MPRIS url).
 async fn what_to_check(hub: &Arc<Hub>) -> Option<String> {
     if let Some(t) = clipboard(hub).await {
         let t = t.lines().next().unwrap_or("").trim().to_string();
@@ -654,7 +654,7 @@ pub async fn why_no_play(hub: &Arc<Hub>, a: &Value) -> Outcome {
     out
 }
 
-/// A link: a web page (yt-dlp plays it in ewe Player), or a media file
+/// A link: a web page (yt-dlp plays it in Player), or a media file
 /// (probed like one).
 async fn why_link(url: &str) -> Outcome {
     let site = site_of(url);
@@ -667,7 +667,7 @@ async fn why_link(url: &str) -> Outcome {
                 )),
                 ..done(
                     format!(
-                        "This is a {site} web page, not a video file. ewe Player plays such links through yt-dlp, which is not installed."
+                        "This is a {site} web page, not a video file. Player plays such links through yt-dlp, which is not installed."
                     ),
                     None,
                 )
@@ -705,12 +705,12 @@ async fn why_link(url: &str) -> Outcome {
         return if info.is_some() {
             Outcome {
                 action: Some((
-                    "Play in ewe Player".into(),
+                    "Play in Player".into(),
                     Call::new("play_link", json!({"url": url})),
                 )),
                 ..done(
                     format!(
-                        "This is a {site} web page, not a video file, so a plain player cannot open it. ewe Player plays it through yt-dlp."
+                        "This is a {site} web page, not a video file, so a plain player cannot open it. Player plays it through yt-dlp."
                     ),
                     None,
                 )
@@ -777,7 +777,7 @@ async fn explain(p: &Probe) -> Outcome {
     if missing.is_empty() {
         return done(
             format!(
-                "{what} This computer can decode all of it, so ewe Player should play it. If it still does not, the file may be damaged or only partly downloaded: try another app."
+                "{what} This computer can decode all of it, so Player should play it. If it still does not, the file may be damaged or only partly downloaded: try another app."
             ),
             None,
         )
@@ -803,7 +803,7 @@ async fn explain(p: &Probe) -> Outcome {
     }
     done(
         format!(
-            "{what} ewe Player has no decoder for {} on this computer. Open it with another app: mpv plays nearly everything.",
+            "{what} Player has no decoder for {} on this computer. Open it with another app: mpv plays nearly everything.",
             names.join(" or ")
         ),
         None,
@@ -813,7 +813,7 @@ async fn explain(p: &Probe) -> Outcome {
 
 // ── files: show one, open it with another app ───────────────────────────────
 
-/// `show_file {path}`: the file selected in ewe Files, else its folder in
+/// `show_file {path}`: the file selected in Files, else its folder in
 /// the file manager.
 pub async fn show_file(hub: &Arc<Hub>, path: &str) -> Outcome {
     let Some(p) = places::resolve(path) else {
@@ -823,13 +823,13 @@ pub async fn show_file(hub: &Arc<Hub>, path: &str) -> Outcome {
         let arg = format!("--select={}", p.to_string_lossy());
         if start(hub, "ewe-files-app", vec![arg]).await.is_ok() {
             let dir = p.parent().unwrap_or(&p);
-            return done(format!("Opened {} in ewe Files", places::show(dir)), None);
+            return done(format!("Opened {} in Files", places::show(dir)), None);
         }
     }
     crate::commands::show_folder(hub, &p).await
 }
 
-/// `open_with {path}`: ewe Files' "Open with" list for the file, else mpv
+/// `open_with {path}`: Files' "Open with" list for the file, else mpv
 /// for a video or song.
 pub async fn open_with(hub: &Arc<Hub>, path: &str) -> Outcome {
     let Some(p) = places::resolve(path).filter(|p| p.is_file()) else {
@@ -841,7 +841,7 @@ pub async fn open_with(hub: &Arc<Hub>, path: &str) -> Outcome {
             .await
             .is_ok()
     {
-        return done("Pick an app in ewe Files' Open with list", None);
+        return done("Pick an app in Files' Open with list", None);
     }
     let dir = p.parent().unwrap_or(&p).to_string_lossy().to_string();
     match hub
@@ -905,7 +905,7 @@ mod tests {
         assert_eq!(site_of("https://www.youtube.com/watch?v=x"), "YouTube");
         assert_eq!(site_of("https://youtu.be/x"), "YouTube");
         assert_eq!(site_of("https://example.org/a.mp4"), "example.org");
-        assert_eq!(player_name("ewe-player"), "ewe Player");
+        assert_eq!(player_name("ewe-player"), "Player");
         assert_eq!(player_name("firefox.instance_1_23"), "Firefox");
         assert_eq!(player_name("rhythmbox"), "Rhythmbox");
     }

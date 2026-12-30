@@ -1,5 +1,5 @@
 //! "Why won't this play?": a file's or a link's codecs in words, and the
-//! GStreamer decoders ewe Player (WebKitGTK) needs for each. Pure: the
+//! GStreamer decoders Player (WebKitGTK) needs for each. Pure: the
 //! daemon runs `ffprobe` and `gst-inspect-1.0 --exists`, this reads what
 //! they say.
 //!

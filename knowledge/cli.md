@@ -15,15 +15,15 @@
      (PKGBUILD: only ewe-castd), ewe-companion as of wave 2 (crates/cli/src/verbs.rs).
      Re-checked 2026-11-01 for the UI revamp: ewe 0.39.0-beta
      (bin/ewe-plugin's place; QuickSettings.qml's pages incl. remote and
-     power; ewe.sysmon 2.0.0's IPC), ewe Settings 0.22 (still no
-     arguments), Komble 0.21 (--options opens the plugin's sheet), ewe
+     power; ewe.sysmon 2.0.0's IPC), Settings 0.22 (still no
+     arguments), Komble 0.21 (--options opens the plugin's sheet),
      Safe 0.4 (crates/cli/src/ssh.rs: takeover, connect, services, test,
      hosts, sign-commits; docs/GATE.md).
      Rule 5 holds for most; the exceptions are named where they bite.
      Refreshed 2026-11-21 against ewe 0.45.0-beta (e19bfbb: bin/ewe-remote,
      ewe-tailscale, ewe-game and ewe-cloud's docstrings, system/bin/
      ewe-share-picker + SharePicker.qml, the IpcHandlers of Bar.qml (bar
-     extras, 0.45) and GameMode.qml (game, 0.42)), ewe Settings 0.25
+     extras, 0.45) and GameMode.qml (game, 0.42)), Settings 0.25
      (src-tauri/src/lib.rs: --page <id> and --page=<id> since 0.24) and
      ewe apps 0.1.1 (ewe-files-app, ewe-player, ewe-viewer). ewe-ime is
      ewe 0.46, from the 2026-11-21 wave plan (bin/ewe-ime on
@@ -32,9 +32,9 @@
 
 ## The ewe command-line tools
 keys: command line, terminal commands, cli, command-line tools, scripting, script ewe, json output, ewe commands, list of commands
-Most ewe tools print one JSON object and exit 0, so anything you click can be scripted. ewe-conf reads and changes settings, ewe-theme the colours and schemes, ewe-plugin the plugins, ewe-bt Bluetooth, ewe-cloud, ewe-files and ewe-drive your account and its folders, ewe-mail and ewe-caldav mail and the calendar, ewe-auth the optional Google sign-in, ewe-globalshortcuts apps' global shortcuts, ewe-game game mode, ewe-remote sharing this computer, ewe-tailscale Tailscale, ewe-safe ewe Safe, ewe-browser ewe Browser, komble opens the store, ewe-companion talks to me, and ewe-setup refreshes ewe in your home. From ewe 0.46, ewe-ime does typing in other languages. The bar and panels answer `qs ipc call <target> <function>`. Ask me about any of them by name.
+Most ewe tools print one JSON object and exit 0, so anything you click can be scripted. ewe-conf reads and changes settings, ewe-theme the colours and schemes, ewe-plugin the plugins, ewe-bt Bluetooth, ewe-cloud, ewe-files and ewe-drive your account and its folders, ewe-mail and ewe-caldav mail and the calendar, ewe-auth the optional Google sign-in, ewe-globalshortcuts apps' global shortcuts, ewe-game game mode, ewe-remote sharing this computer, ewe-tailscale Tailscale, ewe-safe Safe, ewe-browser ewe Browser, komble opens the store, ewe-companion talks to me, and ewe-setup refreshes ewe in your home. From ewe 0.46, ewe-ime does typing in other languages. The bar and panels answer `qs ipc call <target> <function>`. Ask me about any of them by name.
 
-A few talk to a person instead: `ewe-conf get` prints the bare value and `ewe-conf set` prints nothing, `ewe-plugin` prints text unless you add `--json`, and ewe Safe's script commands (`read`, `run`, `inject`) print what they fetch, so I never run those. The apps start from a terminal too: `ewe-settings`, `ewe-files-app <folder>`, `ewe-player <file or link>`, `ewe-viewer <file>`, `ewe-browser`, `komble`, `ewe-sync`.
+A few talk to a person instead: `ewe-conf get` prints the bare value and `ewe-conf set` prints nothing, `ewe-plugin` prints text unless you add `--json`, and Safe's script commands (`read`, `run`, `inject`) print what they fetch, so I never run those. The apps start from a terminal too: `ewe-settings`, `ewe-files-app <folder>`, `ewe-player <file or link>`, `ewe-viewer <file>`, `ewe-browser`, `komble`, `ewe-sync`.
 
 ## ewe-conf, the settings file's tool
 keys: ewe-conf, conf get, conf set, set a setting from the terminal, change a setting from the terminal, ewe.conf command, dotted key
@@ -44,7 +44,7 @@ With sync on, every `set` uploads the file within about 30 seconds. `ewe-conf sy
 
 ## ewe-theme, schemes from the terminal
 keys: ewe-theme, scheme apply, scheme list, scheme import, import a scheme, base24, base16, theme from the terminal, from-wallpaper
-`ewe-theme scheme list` shows the schemes and which one is on; `ewe-theme scheme apply ewe-light` (or `ewe-dark`, or one of your own) switches the whole desktop; `ewe-theme scheme import <file or url>` adds a Base16 or Base24 scheme (`--apply` uses it at once); `ewe-theme scheme from-wallpaper --apply` makes one from your wallpaper (`--light` for a light one); `ewe-theme show` prints every look value. Light or dark is the scheme's own kind: there is no separate mode switch. It changes ewe.conf through ewe-conf, like ewe Settings → Appearance.
+`ewe-theme scheme list` shows the schemes and which one is on; `ewe-theme scheme apply ewe-light` (or `ewe-dark`, or one of your own) switches the whole desktop; `ewe-theme scheme import <file or url>` adds a Base16 or Base24 scheme (`--apply` uses it at once); `ewe-theme scheme from-wallpaper --apply` makes one from your wallpaper (`--light` for a light one); `ewe-theme show` prints every look value. Light or dark is the scheme's own kind: there is no separate mode switch. It changes ewe.conf through ewe-conf, like Settings → Appearance.
 
 ## ewe-plugin, plugins from the terminal
 keys: ewe-plugin, plugin command, plugins from the terminal, ewe-plugin install, ewe-plugin list
@@ -56,7 +56,7 @@ keys: ewe-bt, bluetooth from the terminal, bluetooth command, bluetoothctl
 
 ## ewe-cloud, ewe-files and ewe-drive: your account and its folders
 keys: ewe-cloud, ewe-files, ewe-drive, nextcloud folder, google drive folder, mount nextcloud, rclone
-`ewe-cloud status` says whether you are signed in to your Nextcloud (server, user, storage, the keyring), `ewe-cloud login <server>` signs in through your browser, `ewe-cloud login <server> --user <name> --password-stdin` with your name and the password piped in (since ewe 0.44), and `ewe-cloud logout` signs out. `ewe-cloud token` prints the app password: a secret, keep it out of chats and logs. `ewe-files status|setup|mount|unmount|forget` puts your Nextcloud at ~/Nextcloud, and `ewe-drive status|setup|mount|unmount` does the same for Google Drive at ~/Google Drive (with the optional Google sign-in). ewe Sync does all of this with buttons. (ewe-files is this mount tool; the file manager ewe Files is `ewe-files-app`.)
+`ewe-cloud status` says whether you are signed in to your Nextcloud (server, user, storage, the keyring), `ewe-cloud login <server>` signs in through your browser, `ewe-cloud login <server> --user <name> --password-stdin` with your name and the password piped in (since ewe 0.44), and `ewe-cloud logout` signs out. `ewe-cloud token` prints the app password: a secret, keep it out of chats and logs. `ewe-files status|setup|mount|unmount|forget` puts your Nextcloud at ~/Nextcloud, and `ewe-drive status|setup|mount|unmount` does the same for Google Drive at ~/Google Drive (with the optional Google sign-in). Sync does all of this with buttons. (ewe-files is this mount tool; the file manager Files is `ewe-files-app`.)
 
 ## ewe-mail and ewe-caldav: mail and the calendar
 keys: ewe-mail, ewe-caldav, mail from the terminal, calendar from the terminal, unread mail command, calendar events command
@@ -64,7 +64,7 @@ keys: ewe-mail, ewe-caldav, mail from the terminal, calendar from the terminal, 
 
 ## ewe-auth, the optional Google sign-in
 keys: ewe-auth, google sign in, google oauth, oauth client, oauth client file, sign in with google
-Google is optional in ewe, and no Google app ships: it needs your own OAuth client file at ~/.config/ewe/oauth-client.json. `ewe-auth status` says whether it is set up and signed in, `ewe-auth login` signs in (`--with-mail` and `--with-drive` add Gmail and Drive) and `ewe-auth logout` signs out; the token stays in the keyring. `ewe-auth keyring-reset` moves a broken keyring aside: log out and back in, then sign in again from ewe Sync.
+Google is optional in ewe, and no Google app ships: it needs your own OAuth client file at ~/.config/ewe/oauth-client.json. `ewe-auth status` says whether it is set up and signed in, `ewe-auth login` signs in (`--with-mail` and `--with-drive` add Gmail and Drive) and `ewe-auth logout` signs out; the token stays in the keyring. `ewe-auth keyring-reset` moves a broken keyring aside: log out and back in, then sign in again from Sync.
 
 ## ewe-globalshortcuts, apps' global shortcuts
 keys: ewe-globalshortcuts, global shortcut, push to talk shortcut, portal shortcut, app shortcut not working
@@ -72,15 +72,15 @@ Apps that ask the desktop for a global shortcut (Discord's push to talk, 1Passwo
 
 ## ewe-sync from the terminal
 keys: ewe-sync command, ewe-sync --check, sync from the terminal, sync command
-ewe Sync is an app, not a command-line tool: `ewe-sync` opens it, `ewe-sync --hidden` starts it without a window, and `ewe-sync --check` prints the account and sync state as JSON (it exits 1 when something is wrong). The settings sync itself is `ewe-conf sync-status`, `ewe-conf push` and `ewe-conf pull`.
+Sync is an app, not a command-line tool: `ewe-sync` opens it, `ewe-sync --hidden` starts it without a window, and `ewe-sync --check` prints the account and sync state as JSON (it exits 1 when something is wrong). The settings sync itself is `ewe-conf sync-status`, `ewe-conf push` and `ewe-conf pull`.
 
 ## ewe-setup, install.sh and the installer
 keys: ewe-setup, install.sh, ewe-install, installer, reinstall ewe, set up ewe again, install script
 `ewe-setup` puts ewe's files in your home again; run it as yourself, never with sudo, when the desktop still looks old after an update and a fresh login. `bash /usr/share/ewe/install.sh --no-packages`, also as yourself (it asks for sudo where it needs it), sets up the system side again: the login screen, the services, the screen-sharing portal; `--check-only` only checks. On the install USB, the Install ewe app (or `ewe-install` in a terminal) installs Arch and ewe; an installed system does not have it.
 
-## ewe-safe, ewe Safe's command line
+## ewe-safe, Safe's command line
 keys: ewe-safe command, safe command line, safe cli, ewe-safe status, ewe-safe lock
-`ewe-safe status` says whether ewe Safe is set up and locked, how many items and how it syncs; `ewe-safe unlock --ask` opens ewe Safe's own prompt; `ewe-safe lock`; `ewe-safe search <words>` and `ewe-safe list` find items; `ewe-safe copy <id> --field password` puts a value on the clipboard and clears it later; `ewe-safe generate --length 24` makes a password; `ewe-safe import 1pux <file>` brings in a 1Password export; `ewe-safe ssh …` runs the SSH gate (`ssh enable|disable`, `ssh status`, `ssh takeover --dry-run` moves SSH over from ~/.ssh and other agents, `ssh connect github` sets up a key for a service, `ssh services` lists them, `ssh test <host>`, `ssh hosts`, `ssh sign-commits <key id>|--off`); `ewe-safe passkey list` lists passkeys. Passwords are typed into ewe Safe's prompt or piped in, never put on the command line. It answers JSON, except the script commands (`read`, `run`, `inject`, `git-credential`), which work like 1Password's `op`. I only ask ewe Safe to copy, lock, unlock and count: nothing that prints a password or a login's name goes through me.
+`ewe-safe status` says whether Safe is set up and locked, how many items and how it syncs; `ewe-safe unlock --ask` opens Safe's own prompt; `ewe-safe lock`; `ewe-safe search <words>` and `ewe-safe list` find items; `ewe-safe copy <id> --field password` puts a value on the clipboard and clears it later; `ewe-safe generate --length 24` makes a password; `ewe-safe import 1pux <file>` brings in a 1Password export; `ewe-safe ssh …` runs the SSH gate (`ssh enable|disable`, `ssh status`, `ssh takeover --dry-run` moves SSH over from ~/.ssh and other agents, `ssh connect github` sets up a key for a service, `ssh services` lists them, `ssh test <host>`, `ssh hosts`, `ssh sign-commits <key id>|--off`); `ewe-safe passkey list` lists passkeys. Passwords are typed into Safe's prompt or piped in, never put on the command line. It answers JSON, except the script commands (`read`, `run`, `inject`, `git-credential`), which work like 1Password's `op`. I only ask Safe to copy, lock, unlock and count: nothing that prints a password or a login's name goes through me.
 
 ## ewe-browser, the browser's command line
 keys: ewe-browser command, ewe-browser cli, browser command line, browser from the terminal, browser cli
@@ -90,9 +90,9 @@ keys: ewe-browser command, ewe-browser cli, browser command line, browser from t
 keys: komble command, komble --search, komble flags, komble cli, open komble from the terminal, komble updates command
 `komble` opens Komble; `komble --updates`, `komble --plugins`, `komble --settings` and `komble --search <words>` open those pages, and `komble --options=<plugin id>` opens that plugin's sheet in Plugins (a Komble already open switches page). `komble ~/Downloads/app.AppImage`, or a `.pkg.tar.zst`, opens its install page. It has no JSON commands: installing and updating happen in its window, after you confirm. Updating from a terminal is `sudo pacman -Syu`.
 
-## ewe Settings from the terminal
+## Settings from the terminal
 keys: ewe-settings command, ewe-settings, ewe-settings --page, settings from the terminal, open a settings page from the terminal, hypr-settings
-`ewe-settings` opens ewe Settings, like Super+,; `ewe-settings --page=wallpaper` (or `--page wallpaper`) opens it on that page, and an ewe Settings already open goes there (since ewe Settings 0.24). The pages: appearance, wallpaper, animations, accessibility, layout, windowrules, displays, startup, shortcuts, network, bluetooth, input, power, saver, defaults, time, user, system (and language from ewe 0.46). In the app, Ctrl+F (Find a setting) finds any row. To change a setting from a terminal, use `ewe-conf set <key> <value>`.
+`ewe-settings` opens Settings, like Super+,; `ewe-settings --page=wallpaper` (or `--page wallpaper`) opens it on that page, and a Settings already open goes there (since Settings 0.24). The pages: appearance, wallpaper, animations, accessibility, layout, windowrules, displays, startup, shortcuts, network, bluetooth, input, power, saver, defaults, time, user, system (and language from ewe 0.46). In the app, Ctrl+F (Find a setting) finds any row. To change a setting from a terminal, use `ewe-conf set <key> <value>`.
 
 ## ewe-companion, me from the terminal
 keys: ewe-companion, companion command, shaun from the terminal, ewe-companion ask, ewe-companion say, ewe-companiond
@@ -106,7 +106,7 @@ Plugins add their own while they are on: `ewe.insomnia on|off|status`, `ewe.scre
 
 ## ewe-pass, the Passwords plugin's tool
 keys: ewe-pass, passwords plugin command, password fill command
-ewe-pass is what Super+P runs; it comes with the Passwords plugin and lives in ~/.config/ewe/plugins/ewe.passwords/, not on your PATH. `./ewe-pass status` says which password manager it uses and why, `./ewe-pass providers` which ones are installed (ewe Safe, 1Password, Bitwarden, pass), and `./ewe-pass use-safe` switches it to ewe Safe. It types a login into a window or copies it, and it never prints a password.
+ewe-pass is what Super+P runs; it comes with the Passwords plugin and lives in ~/.config/ewe/plugins/ewe.passwords/, not on your PATH. `./ewe-pass status` says which password manager it uses and why, `./ewe-pass providers` which ones are installed (Safe, 1Password, Bitwarden, pass), and `./ewe-pass use-safe` switches it to Safe. It types a login into a window or copies it, and it never prints a password.
 
 ## ewe-remote and ewe-tailscale: sharing from the terminal
 keys: ewe-remote, ewe-tailscale, remote from the terminal, pair from the terminal

@@ -8,11 +8,11 @@
      music, Extensions, Shortcuts), pages/settings/main.tsx, passwords.tsx
      and privacy.tsx, BottomBar.tsx, overlay/workspace-menu.ts,
      shared/input.ts (the page's right-click menu), SafePrompt.tsx and
-     safe-menu.ts (ewe Safe's exact words). Wave 2's features (0.4) have
+     safe-menu.ts (Safe's exact words). Wave 2's features (0.4) have
      long landed, so they carry no marker.
-     Refreshed 2026-11-21: ewe Browser 0.8.4 (25a5e39) has Play in ewe
+     Refreshed 2026-11-21: ewe Browser 0.8.4 (25a5e39) has Play in
      Player on videos in its Files and Home (pages/files/main.tsx,
-     pages/home/main.tsx); Play in ewe Player on a page or a link and the
+     pages/home/main.tsx); Play in Player on a page or a link and the
      spelling menu's Add to dictionary are ewe Browser 0.9 (ewe 0.46), from
      the 2026-11-21 wave plan (l-browser had no commits yet).
      Comments never reach a model. -->
@@ -59,10 +59,10 @@ Swipe two fingers to the right on the touchpad to go back and to the left to go 
 
 ## Right-click menus in ewe Browser
 keys: right click in the browser, right-click menu, context menu, open link in new tab, save image, copy image, inspect element, open link in new workspace
-Right-click on a page: a link opens in a new tab, a new workspace or a new window, or is copied or saved; an image opens, saves or copies; a video or song plays, pauses, mutes, loops or saves; selected text copies or is searched on the web; in a text field you get spelling suggestions, undo, cut, copy, paste and Paste as plain text, and in a login field Fill from ewe Safe (Use a strong password in a new-password field). Anywhere: Back, Forward, Reload, Bookmark this page, Save page, Print…, View page source and Inspect.
+Right-click on a page: a link opens in a new tab, a new workspace or a new window, or is copied or saved; an image opens, saves or copies; a video or song plays, pauses, mutes, loops or saves; selected text copies or is searched on the web; in a text field you get spelling suggestions, undo, cut, copy, paste and Paste as plain text, and in a login field Fill from Safe (Use a strong password in a new-password field). Anywhere: Back, Forward, Reload, Bookmark this page, Save page, Print…, View page source and Inspect.
 
-From ewe 0.46 (ewe Browser 0.9), a video page, a video or a link to one (YouTube and the like) also offers Play in ewe Player, and a misspelt word offers its suggestions, Add to dictionary and Ignore. The spelling languages come from ewe Settings → Language → Spell checking; ewe Browser's own switch is in its Settings → Browsing → Spelling. Georgian and a few other languages are not checked in ewe Browser: it has no dictionary for them.
-<!-- checked 2026-11-21 against ewe-browser .wt/l-browser (staged): packages/shared/src/input.ts (Play in ewe Player, Add to dictionary, Ignore), main/spelling.ts (Chromium's dictionaries; Georgian unsupported), pages/settings/main.tsx (Browsing → Spelling). -->
+From ewe 0.46 (ewe Browser 0.9), a video page, a video or a link to one (YouTube and the like) also offers Play in Player, and a misspelt word offers its suggestions, Add to dictionary and Ignore. The spelling languages come from Settings → Language → Spell checking; ewe Browser's own switch is in its Settings → Browsing → Spelling. Georgian and a few other languages are not checked in ewe Browser: it has no dictionary for them.
+<!-- checked 2026-11-21 against ewe-browser .wt/l-browser (staged): packages/shared/src/input.ts (Play in Player, Add to dictionary, Ignore), main/spelling.ts (Chromium's dictionaries; Georgian unsupported), pages/settings/main.tsx (Browsing → Spelling). -->
 
 ## Privacy and security in ewe Browser
 keys: secure dns, dns over https, https only, site permissions, camera permission, microphone permission, notification permission, third party cookies, global privacy control, gpc, privacy settings
@@ -72,10 +72,10 @@ A site that wants the camera, the microphone, your location or to send notificat
 
 ## Sync in ewe Browser
 keys: browser sync, sync browser, sync bookmarks, sync history, tabs from other computers, other computer tabs, browser on another computer
-ewe Browser keeps bookmarks, history (deletions too), open tabs and settings in step through your ewe account's Nextcloud, and the palette's `t:` lists your other computers' open tabs. On ewe, ewe Sync owns it: its Overview has an ewe Browser row with a switch (Keep ewe Browser in step), and the browser's Settings → Sync says "Sync with your ewe account" with "Manage in ewe Sync" (or "Open ewe Sync" when you are not signed in). Without ewe Sync, Settings → Sync has its own Sync with Nextcloud switch and Sync now.
+ewe Browser keeps bookmarks, history (deletions too), open tabs and settings in step through your ewe account's Nextcloud, and the palette's `t:` lists your other computers' open tabs. On ewe, Sync owns it: its Overview has an ewe Browser row with a switch (Keep ewe Browser in step), and the browser's Settings → Sync says "Sync with your ewe account" with "Manage in Sync" (or "Open Sync" when you are not signed in). Without Sync, Settings → Sync has its own Sync with Nextcloud switch and Sync now.
 
-## ewe Safe in ewe Browser
+## Safe in ewe Browser
 keys: safe in browser, safe in the browser, browser passwords, fill in browser, autofill browser, browser login, password in browser, password in the browser, login in the browser, login suggestions, password manager extension, 1password extension, bitwarden extension
-ewe Safe is built in: click a login, email or password field and a list drops under it with your passkeys and this site's logins, then Open ewe Safe, Use a strong password, or Unlock ewe Safe while it is locked (Set up ewe Safe before you have one); type to filter, Enter fills, Esc closes. Nothing fills on its own when a page loads. After you sign in or sign up, ewe Browser asks "Save this login to ewe Safe?", or "Update the password in ewe Safe?" when it changed; while ewe Safe is locked it says "ewe Safe is locked. Unlock it to save." with Unlock and save. Settings → Passwords holds Fill from ewe Safe, Show logins when a field gets focus, Passkeys, Fill addresses, Fill cards, Offer to save logins and the sites it never offers to save on. Or ask me "log me in to GitHub": I open the site and you fill it there.
+Safe is built in: click a login, email or password field and a list drops under it with your passkeys and this site's logins, then Open Safe, Use a strong password, or Unlock Safe while it is locked (Set up Safe before you have one); type to filter, Enter fills, Esc closes. Nothing fills on its own when a page loads. After you sign in or sign up, ewe Browser asks "Save this login to Safe?", or "Update the password in Safe?" when it changed; while Safe is locked it says "Safe is locked. Unlock it to save." with Unlock and save. Settings → Passwords holds Fill from Safe, Show logins when a field gets focus, Passkeys, Fill addresses, Fill cards, Offer to save logins and the sites it never offers to save on. Or ask me "log me in to GitHub": I open the site and you fill it there.
 
-Only ewe Safe fills logins in ewe Browser: Ctrl+Shift+L and right-click → Fill from ewe Safe open ewe Safe's list for the field. A password-manager extension (1Password, Bitwarden, LastPass and the like) is refused when you add it, and one already there is turned off with a note: import your logins into ewe Safe instead (ewe Safe → Import, or `ewe-safe import 1pux`).
+Only Safe fills logins in ewe Browser: Ctrl+Shift+L and right-click → Fill from Safe open Safe's list for the field. A password-manager extension (1Password, Bitwarden, LastPass and the like) is refused when you add it, and one already there is turned off with a note: import your logins into Safe instead (Safe → Import, or `ewe-safe import 1pux`).

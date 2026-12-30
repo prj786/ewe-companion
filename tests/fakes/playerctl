@@ -6,7 +6,7 @@ reads and controls the owner's own players. It knows:
   playerctl [-p NAME] play-pause | next | previous | status
 Players in $EWE_FAKE_DIR/players.json ({name: {status, title, artist, album,
 url}}); by default WebKit's own (always "Playing", which Shaun must skip),
-ewe Player playing So What, and Spotify paused. A log: playerctl.log.
+Player playing So What, and Spotify paused. A log: playerctl.log.
 $FAKE_BROWSER_MARK, when set, is added to the titles (tests/canary.sh)."""
 import json
 import os
