@@ -7,7 +7,7 @@
 //! chat can tell a model to answer in the question's language (the offline
 //! pack is English).
 
-/// Languages people name → the xkb layout code ewe Settings adds for them
+/// Languages people name → the xkb layout code Settings adds for them
 /// (Settings → Keyboard and mouse → Keyboard layouts). The code itself is
 /// accepted too ("switch to the ru layout").
 pub const XKB: &[(&[&str], &str)] = &[

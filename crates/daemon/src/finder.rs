@@ -19,7 +19,7 @@
 //! still turns up. Only what is under home (or a mounted drive), not
 //! hidden, not in a build tree, and still there counts.
 //!
-//! What it finds shows on the island as rows (Open, Show in folder: ewe
+//! What it finds shows on the island as rows (Open, Show in folder:
 //! Files with the file selected, Copy path, and Open terminal here for a
 //! folder); a model gets how many. Paths are never logged.
 
@@ -260,7 +260,7 @@ fn row(h: &Hit) -> Value {
             json!({"label": "Show in folder", "command": "open_folder",
                    "args": {"path": parent.to_string_lossy()}})
         } else {
-            // ewe Files with the file selected, else its folder
+            // Files with the file selected, else its folder
             json!({"label": "Show in folder", "command": "show_file", "args": {"path": path}})
         },
         json!({"label": "Copy path", "copy": path}),

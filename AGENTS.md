@@ -43,14 +43,14 @@ answers, and does up to three things in one reply (0.3). Knowledge 2.0
 (0.3, the 2026-11-21 wave): the pack follows ewe to 0.47 with a coverage
 test and release notes ("what's new"), BM25 search, the ArchWiki and
 manual pages offline, the user's own notes (`~/Documents/Shaun`, "learn
-this: …"), music from the library and links in ewe Player, "why won't
+this: …"), music from the library and links in Player, "why won't
 this play", keyboard layouts and typing in other languages, "translate
 this" (with a model), plocate in the finder, and the dock's displays and
 the bar fold by asking (proposals with Undo).
 
 This repo is the Rust half: the daemon `ewe-companiond`, the CLI and hook
 relay `ewe-companion`, the knowledge pack, the Claude Code plugin, packaging
-and tests. Version **0.5.0-beta** (2026-12-14: "What you can do" setup ideas and the terminal Shaun watches, `docs/ASSISTANT.md` rules 13–14; the plugin 0.9.0 in ewe 0.57); 0.4.0-beta (2026-12-12: Shaun's Assistant, Claude Duet's powers behind one gate, `docs/ASSISTANT.md`; the plugin 0.8.0 in ewe 0.56); 0.3.0-beta (2026-11-21: faster, wiser, knowledge 2.0; the plugin 0.7.0 in ewe 0.47); first released as
+and tests. Version **0.5.1-beta** (2026-12-30: the apps by their plain names; the plugin 0.9.1 in ewe 0.59); 0.5.0-beta (2026-12-14: "What you can do" setup ideas and the terminal Shaun watches, `docs/ASSISTANT.md` rules 13–14; the plugin 0.9.0 in ewe 0.57); 0.4.0-beta (2026-12-12: Shaun's Assistant, Claude Duet's powers behind one gate, `docs/ASSISTANT.md`; the plugin 0.8.0 in ewe 0.56); 0.3.0-beta (2026-11-21: faster, wiser, knowledge 2.0; the plugin 0.7.0 in ewe 0.47); first released as
 0.1.0-beta on 2026-10-17 (the package in [ewe]; the plugin in ewe
 0.29.0-beta, 0.5.0 in ewe 0.30.0-beta). P1 is done, P2 works end
 to end with a few tasks left, P2.5 to P2.8 are done (2026-10-14), and P2.9
@@ -221,7 +221,7 @@ harness and read the screenshot before you report.
 
 ```
 Cargo.toml              workspace: crates/core, crates/daemon, crates/cli; pinned deps
-VERSION                 0.5.0-beta (every binary reports it)
+VERSION                 0.5.1-beta (every binary reports it)
 crates/core/            companion-core: pure code, no I/O, every rule unit-tested
   src/lib.rs            the module list
   src/proto.rs          the socket protocol: Inbound messages, Card, Action, Peek, Env; decode(), line()
@@ -301,8 +301,8 @@ crates/daemon/          ewe-companiond (tokio)
                         (notes::pack, rebuilt on change); learn (Undo deletes) and notes
   src/lookup.rs         wiki (arch-wiki-lite), man_page (man, else --help), whats_new (the installed
                         ewe's release notes)
-  src/media.rs          ewe Player: play_local, play_link, now_playing (playerctl), why_no_play
-                        (ffprobe, gst-inspect-1.0, yt-dlp); show_file / open_with (ewe Files); start()
+  src/media.rs          Player: play_local, play_link, now_playing (playerctl), why_no_play
+                        (ffprobe, gst-inspect-1.0, yt-dlp); show_file / open_with (Files); start()
                         asks the island's `do app`
   src/safe.rs           Safe's command line: copy, login, lock, unlock (and what waited for it), status
   src/finder.rs         files and folders under home by name (the ignore crate, 1.5 s) and plocate, rows
@@ -435,7 +435,7 @@ companion opens belongs to the desktop, not to the daemon's unit.
 `perform()` holds one `case` per action: `dnd`, `open`, `launch`, `term`,
 `screenshot`, `browse`, `browser` (ewe browser's command line; 20 s, through
 `hub.shell_do_within`), `safe_unlock` (Safe's prompt) and, from plugin 0.7,
-`app` (ewe Player, ewe Files or ewe Viewer with arguments; `media::start`
+`app` (Player, Files or Viewer with arguments; `media::start`
 falls back to `launch` with one argument on an older island). No island →
 "The island is not running."
 
@@ -504,8 +504,8 @@ edits need the release build (the pack is compiled in).
   the shell's in `env.hypr`; use `hub.env().hypr`.
 - **tracing's macros import `debug`:** a local `let debug` breaks
   `info!(…, debug, …)`.
-- **ewe Settings 0.18 to 0.22 ignored `--page`; 0.24 opens the page.**
-  Replies say "Opened ewe Settings → Keyboard and mouse"
+- **Settings 0.18 to 0.22 ignored `--page`; 0.24 opens the page.**
+  Replies say "Opened Settings → Keyboard and mouse"
   (`commands::page_label`, whose labels follow ewe-settings'
   `src/lib/pages.js`). Komble and Quick settings pages open too (Quick
   settings has no rail since ewe 0.39: a page opens in place of home).
@@ -592,7 +592,7 @@ edits need the release build (the pack is compiled in).
   stems to a stop word ("computers" → "computer") fails the parse test.
 - **A one-word key makes any question with that word confident** (the
   pack's BM25 keeps "a key phrase said whole" as CONFIDENT): "how do I use
-  rsync to exclude a folder" went to ewe Sync ("folders"). With no model,
+  rsync to exclude a folder" went to Sync ("folders"). With no model,
   "how do I use <program>" reads its manual first; a typo fix needs six
   letters ("rsync" is not "sync"); a phrase never ends inside a hyphenated
   name, and one cut short by a longer name that follows ("what is ewe
@@ -733,7 +733,7 @@ edits need the release build (the pack is compiled in).
 | `XDG_STATE_HOME` | daemon | the store goes in `$XDG_STATE_HOME/ewe/companion/` |
 | `EWE_COMPANION_NOTES` | daemon | the user's notes folder instead of `~/Documents/Shaun` (tests, the harness) |
 | `EWE_COMPANION_EWE_VERSION` | daemon | the ewe version `whats_new` reads instead of `/usr/share/ewe/VERSION` (tests) |
-| `EWE_MUSIC_DIR`, `XDG_CACHE_HOME` | daemon | the music library (as ewe Player reads them: its index in `$XDG_CACHE_HOME/ewe-player/music-index.json`, else the folder) |
+| `EWE_MUSIC_DIR`, `XDG_CACHE_HOME` | daemon | the music library (as Player reads them: its index in `$XDG_CACHE_HOME/ewe-player/music-index.json`, else the folder) |
 | `ISLAND_WORK`, `EWE_DIR`, `PLUGIN_DIR` | `tests/island.sh` | the harness's work dir and the sibling checkouts |
 | `FAKE_ASSISTANT_DIR`, `FAKE_CONNECTORS` | `tests/fakes/claude` | the scripts an Assistant run plays; the connectors `claude mcp list` prints |
 | `EWE_HOME` | daemon | the deployed ewe (ewe-setup's DEST): its `VERSION` is what the setup ideas compare (default `~/.local/share/ewe`) |

@@ -1064,8 +1064,8 @@ fn rules() -> &'static [Rule] {
               |_| Some(Call::new("open", json!({"what": "overview"})))),
             r(r"(?:open|show|go to)(?: the| my)? (appearance|accessibility|animations?|layout|window rules?|displays?|monitors?|screens?|network(?:ing)?|wallpaper|keyboard|mouse|touchpad|screensaver|lock screen|power|battery|default apps?|startup(?: apps)?|(?:keyboard )?shortcuts|time|language|user|account) settings",
               |c| {
-                  // the account (sign-in, backups, mail) is ewe Sync's since
-                  // ewe Settings 0.22: there is no Account page
+                  // the account (sign-in, backups, mail) is Sync's since
+                  // Settings 0.22: there is no Account page
                   if &c[1] == "account" {
                       return Some(Call::new("open", json!({"what": "sync"})));
                   }
@@ -1286,7 +1286,7 @@ fn rules() -> &'static [Rule] {
               |c| Some(Call::new("find_files", json!({"query": c[1].trim()})))),
             r(r"(?:search|google|look up|find)(?: the web| online| on the web)?(?: for)? (.+?)(?: online| on the web| on the internet| on google)?",
               |c| Some(Call::new("web_search", json!({"query": c[1].trim()})))),
-            // ── ewe Player: a link (YouTube and other sites, through yt-dlp),
+            // ── Player: a link (YouTube and other sites, through yt-dlp),
             //    or your own music library ──
             r(r"play (?:this |the |that |my )?(?:link|url|video link|youtube link)(?: (?:i|i've|i have|you) (?:just )?copied)?(?: from (?:the|my) clipboard| in (?:the|my) clipboard)?(?: in (?:ewe )?player)?|play what i (?:just )?copied|play (https?://\S+)(?: in (?:ewe )?player)?|(?:open|watch) (https?://\S+) in (?:ewe )?player",
               |c| {
@@ -1296,7 +1296,7 @@ fn rules() -> &'static [Rule] {
                   }
                   Some(Call::new("play_link", args))
               }),
-            r(r"(?:play|shuffle) (?:some |all )?(?:of )?(?:my |the )?(.+?) (?:from|in|off) (?:my |the )?(?:music|music library|library|songs|music folder|ewe player)|(?:play|shuffle) (?:some |all )?(?:of )?my (.+)|(?:play|shuffle) (?:all )?(?:of )?my (?:music|songs|library|music library)|shuffle (?:my |the )?(?:music|songs|library)",
+            r(r"(?:play|shuffle) (?:some |all )?(?:of )?(?:my |the )?(.+?) (?:from|in|off) (?:my |the )?(?:music|music library|library|songs|music folder|(?:ewe )?player)|(?:play|shuffle) (?:some |all )?(?:of )?my (.+)|(?:play|shuffle) (?:all )?(?:of )?my (?:music|songs|library|music library)|shuffle (?:my |the )?(?:music|songs|library)",
               |c| {
                   let q = c.get(1).or(c.get(2)).map_or("", |m| m.as_str().trim());
                   if [" on youtube", " on youtube music", " on the browser", " on spotify"].iter().any(|s| q.ends_with(s)) {
@@ -1516,9 +1516,13 @@ mod tests {
         is("lock the screen", "lock", json!({}));
         is("open komble", "open", json!({"what": "komble"}));
         is("open settings", "open", json!({"what": "settings"}));
-        // the apps' display names (ewe Settings, ewe Sync) say the same
+        // the apps' display names (Settings, Sync) say the same
+        is("open Settings", "open", json!({"what": "settings"}));
+        // the apps' names had "ewe" in front until 2026-12-30: people keep saying it
         is("open ewe Settings", "open", json!({"what": "settings"}));
         is("open ewe Sync", "open", json!({"what": "sync"}));
+        is("lock ewe Safe", "safe_lock", json!({}));
+        is("open Sync", "open", json!({"what": "sync"}));
     }
 
     #[test]
@@ -1615,7 +1619,7 @@ mod tests {
             "open",
             json!({"what": "settings", "page": "wallpaper"}),
         );
-        // ewe Settings 0.22 has no Account page: the account is ewe Sync's
+        // Settings 0.22 has no Account page: the account is Sync's
         is("open account settings", "open", json!({"what": "sync"}));
         is(
             "open networking settings",
@@ -1811,7 +1815,7 @@ mod tests {
         is("sign in to my bank", "safe_login", json!({"query": "bank"}));
         is("lock my safe", "safe_lock", json!({}));
         is("unlock my safe", "safe_unlock", json!({}));
-        is("lock ewe Safe", "safe_lock", json!({}));
+        is("lock Safe", "safe_lock", json!({}));
         is("unlock ewe safe", "safe_unlock", json!({}));
         is("is my safe synced?", "safe_status", json!({}));
         is("how many passwords do I have", "safe_status", json!({}));
@@ -2995,11 +2999,11 @@ mod tests {
             "play_link",
             json!({"url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"}),
         );
-        is(
-            "open https://youtu.be/AbC in ewe player",
-            "play_link",
-            json!({"url": "https://youtu.be/AbC"}),
-        );
+        for said in ["open https://youtu.be/AbC in player", "open https://youtu.be/AbC in ewe player"] {
+            is(said, "play_link", json!({"url": "https://youtu.be/AbC"}));
+        }
+        is("play jazz in player", "play_local", json!({"query": "jazz"}));
+        is("play jazz in ewe player", "play_local", json!({"query": "jazz"}));
         is(
             "play jazz from my music",
             "play_local",

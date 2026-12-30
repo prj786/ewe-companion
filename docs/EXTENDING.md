@@ -160,7 +160,7 @@ case "night_light":
 
 Close the notch first (`CompanionState.dropOpen = false`) when the action
 puts something on screen. To start one of ewe's own apps with arguments
-(ewe Player with songs or a link, ewe Files with `--select=`), use
+(Player with songs or a link, Files with `--select=`), use
 `media::start(hub, bin, args)`: it asks the island's `app` (plugin 0.7;
 only `ewe-player`, `ewe-files-app`, `ewe-viewer`, as argv) and falls back
 to `launch` with one argument on an older island. Use the shell's public API (`Shell.launch`,
@@ -265,7 +265,7 @@ with their scores.
   contains a whole key phrase is a *confident* match (score ≥
   `CONFIDENT`, 3.0): with no provider, the topic answers by itself. A
   one-word key is a confident match for every question with that word
-  ("folders" made "exclude a folder" ewe Sync's): prefer phrases.
+  ("folders" made "exclude a folder" Sync's): prefer phrases.
 - **`open:`** (optional) an `open` command, `<what> [page]`, offered as a
   button under the answer ("Open Settings"). The test
   `every_open_line_is_a_valid_command` checks it against `validate`.

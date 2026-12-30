@@ -86,7 +86,7 @@ pub fn system_prompt(b: &Brief) -> String {
          fixes it. When a request could mean two different things, ask one short question instead of guessing.\n\
          - Answer in the language the question is written in (Georgian for Georgian, Japanese for Japanese); \
          keep ewe's own labels as ewe shows them.\n\
-         - Name places exactly as ewe does, like \"ewe Settings → Wallpaper\" or \"Komble → Plugins\".\n\
+         - Name places exactly as ewe does, like \"Settings → Wallpaper\" or \"Komble → Plugins\".\n\
          - Each question comes with <notes>: the parts of ewe's guide that fit it, this computer now (the date \
          and time included), and what the user asked you to remember. The user does not see the notes: use \
          them, never quote them back. When the notes cover a question, answer from them; facts about this \

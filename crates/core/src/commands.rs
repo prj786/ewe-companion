@@ -101,9 +101,9 @@ pub const CATALOG: &[CommandInfo] = &[
     CommandInfo {
         name: "open",
         args: r#"{"what": "settings"|"komble"|"quicksettings"|"overview"|"sync"|"terminal"|"files", "page": "…" (optional)}"#,
-        summary: "open an ewe app or panel. ewe Settings pages: appearance wallpaper animations accessibility layout \
+        summary: "open an ewe app or panel. Settings pages: appearance wallpaper animations accessibility layout \
                   windowrules displays startup shortcuts network bluetooth input power saver defaults time language \
-                  user system (ewe Settings opens on that page). Komble pages: updates \
+                  user system (Settings opens on that page). Komble pages: updates \
                   plugins settings search=<words> options=<plugin id>. Quick settings pages: home wifi bt audio cal notifs \
                   remote power, and the plugins' vpn ssh mobile mail cast",
     },
@@ -173,29 +173,29 @@ pub const CATALOG: &[CommandInfo] = &[
     CommandInfo {
         name: "safe_copy",
         args: r#"{"query": "github", "field": "password"|"username"|"otp"}"#,
-        summary: "ewe Safe (the password manager) copies a login's password, username or one-time code to the \
+        summary: "Safe (the password manager) copies a login's password, username or one-time code to the \
                   clipboard and clears it later. You never see the value or the login's name: you get back \
                   done or a count. Never ask the user for a password",
     },
     CommandInfo {
         name: "safe_login",
         args: r#"{"query": "github"}"#,
-        summary: "open the website of a login in ewe Safe in ewe Browser; the user fills it there with a click",
+        summary: "open the website of a login in Safe in ewe Browser; the user fills it there with a click",
     },
     CommandInfo {
         name: "safe_lock",
         args: "{}",
-        summary: "lock ewe Safe",
+        summary: "lock Safe",
     },
     CommandInfo {
         name: "safe_unlock",
         args: "{}",
-        summary: "open ewe Safe's unlock prompt (the user types the master password there, never in the chat)",
+        summary: "open Safe's unlock prompt (the user types the master password there, never in the chat)",
     },
     CommandInfo {
         name: "safe_status",
         args: "{}",
-        summary: "ewe Safe's state: locked or not, how many items, whether it is in sync",
+        summary: "Safe's state: locked or not, how many items, whether it is in sync",
     },
     // ── ewe browser beyond search and open ──
     CommandInfo {
@@ -333,7 +333,7 @@ pub const CATALOG: &[CommandInfo] = &[
         name: "remember",
         args: r#"{"text": "my dentist is on friday"}"#,
         summary: "keep something the user asks you to remember, in their words (Undo forgets it). Never a password, \
-                  PIN, code, key or card number: those belong in ewe Safe, and are refused",
+                  PIN, code, key or card number: those belong in Safe, and are refused",
     },
     CommandInfo {
         name: "memories",
@@ -377,12 +377,12 @@ pub const CATALOG: &[CommandInfo] = &[
     CommandInfo {
         name: "play_local",
         args: r#"{"query": "jazz"}  or  {"path": "~/Music/song.flac"}"#,
-        summary: "play songs from the user's own music library (~/Music: by title, artist, album or genre) in ewe Player",
+        summary: "play songs from the user's own music library (~/Music: by title, artist, album or genre) in Player",
     },
     CommandInfo {
         name: "play_link",
         args: r#"{"url": "https://www.youtube.com/watch?v=…" (optional: else the link the user copied)}"#,
-        summary: "play a video or song link in ewe Player (YouTube, Twitch, news sites like the BBC and many \
+        summary: "play a video or song link in Player (YouTube, Twitch, news sites like the BBC and many \
                   others, or a direct file; not Vimeo or Netflix: they protect their videos)",
     },
     CommandInfo {
@@ -392,7 +392,7 @@ pub const CATALOG: &[CommandInfo] = &[
     },
     CommandInfo {
         name: "why_no_play",
-        args: r#"{"path": "~/Videos/film.mkv"}  or  {"url": "https://…"}  (optional: else what was copied or last opened in ewe Player)"#,
+        args: r#"{"path": "~/Videos/film.mkv"}  or  {"url": "https://…"}  (optional: else what was copied or last opened in Player)"#,
         summary: "why a video or song will not play: its format and codecs in words, whether this computer can \
                   decode them, and the fix (a look)",
     },
@@ -405,17 +405,17 @@ pub const CATALOG: &[CommandInfo] = &[
         name: "typing_add",
         args: r#"{"language": "japanese"}"#,
         summary: "add typing in another language (Chinese, Japanese, Korean, Vietnamese, Hindi …: an input method): \
-                  proposes `ewe-ime add <id>` when it is installed, else opens ewe Settings → Keyboard and mouse",
+                  proposes `ewe-ime add <id>` when it is installed, else opens Settings → Keyboard and mouse",
     },
     CommandInfo {
         name: "show_file",
         args: r#"{"path": "~/Documents/lease.pdf"}"#,
-        summary: "show a file selected in ewe Files (else its folder in the file manager)",
+        summary: "show a file selected in Files (else its folder in the file manager)",
     },
     CommandInfo {
         name: "open_with",
         args: r#"{"path": "~/Videos/film.mkv"}"#,
-        summary: "open a file with another app: ewe Files' Open with list",
+        summary: "open a file with another app: Files' Open with list",
     },
     CommandInfo {
         name: "dock_display",
@@ -509,7 +509,7 @@ pub const SETTINGS_PAGES: &[(&str, &str)] = &[
     ("saver", "Screensaver"),
     ("defaults", "Default apps"),
     ("time", "Time and place"),
-    // ewe Settings 0.26 (the 2026-11-21 wave): spell checking and the
+    // Settings 0.26 (the 2026-11-21 wave): spell checking and the
     // apps' language packs
     ("language", "Language"),
     ("user", "User"),
@@ -596,7 +596,7 @@ fn path_text(p: &str, command: &str) -> Result<(), String> {
 fn safe_words(a: &Value) -> Result<(), String> {
     match a["query"].as_str() {
         Some(q) if q.trim_start().starts_with('-') || q.len() > 200 => {
-            Err("ewe Safe: that is not a name to look for".into())
+            Err("Safe: that is not a name to look for".into())
         }
         _ => Ok(()),
     }
@@ -1190,7 +1190,7 @@ pub fn validate(call: &Call) -> Result<(), String> {
                     "safe_copy" | "safe_login" | "safe_status"
                 ) {
                     return Err(
-                        "safe_unlock: only an ewe Safe command can wait for the unlock".into(),
+                        "safe_unlock: only a Safe command can wait for the unlock".into(),
                     );
                 }
                 validate(&next)
@@ -1633,7 +1633,7 @@ mod tests {
         assert!(ok("komble", "options=../../etc").is_err());
         assert_eq!(page_label("settings", "input"), Some("Keyboard and mouse"));
         assert_eq!(page_label("quicksettings", "bt"), Some("Bluetooth"));
-        // ewe Settings 0.22's labels (lib/pages.js), ewe 0.39's pages
+        // Settings 0.22's labels (lib/pages.js), ewe 0.39's pages
         assert_eq!(page_label("settings", "network"), Some("Network"));
         assert_eq!(page_label("settings", "startup"), Some("Startup apps"));
         assert_eq!(

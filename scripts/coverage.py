@@ -42,12 +42,12 @@ OUT = os.path.join(REPO, "knowledge", "coverage.json")
 # A first-party app per repo of ewe-facts.json `repos`, as people name it.
 # A repo that is neither here nor in NOT_APPS stops the script: decide.
 APPS = {
-    "ewe-settings": ["ewe Settings"],
+    "ewe-settings": ["Settings"],
     "komble-arch": ["Komble"],
-    "ewe-sync": ["ewe Sync"],
+    "ewe-sync": ["Sync"],
     "ewe-browser": ["ewe Browser"],
-    "ewe-apps": ["ewe Files", "ewe Player", "ewe Viewer"],
-    "ewe-safe": ["ewe Safe"],
+    "ewe-apps": ["Files", "Player", "Viewer"],
+    "ewe-safe": ["Safe"],
     "ewe-companion": ["Shaun"],
     "ewe-cast": ["Cast to TV"],
 }
@@ -59,7 +59,7 @@ ALIASES = {
     "Clipboard & emoji": ["clipboard"],
     "Cast to TV": ["cast"],
     "Window switcher": ["window switcher", "alt tab"],
-    "ewe Safe": ["ewe safe", "safe"],
+    "Safe": ["ewe safe", "safe"],
     "Music": ["music plugin", "music"],
     "About this computer": ["about this computer", "version"],
     "Time and place": ["time and place", "time zone"],
@@ -85,7 +85,7 @@ def settings_pages(settings_dir):
     text = open(os.path.join(settings_dir, "src", "lib", "pages.js"), encoding="utf-8").read()
     out = []
     for m in re.finditer(r'\{\s*id:\s*"([a-z0-9-]+)",\s*label:\s*"([^"]+)"', text):
-        out.append({"kind": "settings page", "name": "ewe Settings → " + m.group(2), "page": m.group(1),
+        out.append({"kind": "settings page", "name": "Settings → " + m.group(2), "page": m.group(1),
                     "terms": ALIASES.get(m.group(2), [m.group(2)])})
     if not out:
         sys.exit("coverage.py: no pages in pages.js (its format changed?)")

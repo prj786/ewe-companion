@@ -128,7 +128,7 @@ touch the real ones:
   connectivity and devices. Each logs its argv to `<name>.log`. The
   2026-11-21 wave adds `hyprctl -j devices` and `switchxkblayout` (layouts
   us and ge, `kb.json`), `playerctl` (`players.json`: WebKit's own player,
-  ewe Player playing, Spotify paused), `wl-paste` (`clipboard.txt`; it logs
+  Player playing, Spotify paused), `wl-paste` (`clipboard.txt`; it logs
   the `WAYLAND_DISPLAY` it got), `ffprobe` (streams by the file's
   extension: .wmv, .mkv, .mp4, .flac, .mp3), `gst-inspect-1.0 --exists`
   (`gst.txt`, a file `gst-libav` adds every `avdec_*`), `yt-dlp -J`
@@ -288,7 +288,7 @@ or sent, every connector taken away, and no setup run at 90 % of the plan.
 
 "What you can do" and watched commands, 72 checks, against fakes only
 (`ewe-game`, `ewe-power`, `ewe-conf`, `hyprctl`, `fwupdmgr`, `notify-send`,
-`ewe-safe`; presence shims for Steam, MangoHud and ewe Sync; a fake /sys,
+`ewe-safe`; presence shims for Steam, MangoHud and Sync; a fake /sys,
 /proc and /usr/lib/modules through `$EWE_COMPANION_ROOT`; `$EWE_HOME/VERSION`)
 and `tests/fake-island.py --do`, which runs a watched terminal with
 Service.qml's wrapper (without kitty) and types `$FAKE_TERM_TYPE` into it,
@@ -371,7 +371,7 @@ tests/island.sh down
 The daemon the harness starts reads the real home: before `up`, export
 `EWE_MUSIC_DIR`, `XDG_CACHE_HOME` and `EWE_COMPANION_NOTES` pointing into
 your scratchpad, or a music search lists the owner's library. Its PATH
-starts with `tests/fakes`, so ewe Player, ewe Files, ewe-plugin, ewe-conf
+starts with `tests/fakes`, so Player, Files, ewe-plugin, ewe-conf
 and the media tools are the fakes (a Run click on "show the dock on all
 displays" writes the fake's `dock.json`, never the owner's settings); the
 fakes keep their state in `$ISLAND_WORK/fakes` across `up`s.

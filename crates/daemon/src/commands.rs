@@ -230,14 +230,14 @@ pub(crate) async fn brightness() -> Option<i64> {
         .ok()
 }
 
-/// What an `open` says it did. ewe Settings (0.18 to 0.22) opens on
+/// What an `open` says it did. Settings (0.18 to 0.22) opens on
 /// Appearance whatever page is asked for, so the line names the page to
 /// pick.
 fn open_line(what: &str, page: &str) -> String {
     let label = catalog::page_label(what, page);
     match (what, label) {
-        ("settings", Some("Appearance") | None) => "Opened ewe Settings".into(),
-        ("settings", Some(l)) => format!("Opened ewe Settings → {l}"),
+        ("settings", Some("Appearance") | None) => "Opened Settings".into(),
+        ("settings", Some(l)) => format!("Opened Settings → {l}"),
         ("komble", Some(l)) if page.starts_with("search=") => {
             format!("Opened Komble's {l}, searching for {}", &page[7..])
         }
@@ -246,7 +246,7 @@ fn open_line(what: &str, page: &str) -> String {
         ("quicksettings", Some("Quick settings") | None) => "Opened Quick settings".into(),
         ("quicksettings", Some(l)) => format!("Opened {l} in Quick settings"),
         ("overview", _) => "Opened the Overview".into(),
-        ("sync", _) => "Opened ewe Sync".into(),
+        ("sync", _) => "Opened Sync".into(),
         ("terminal", _) => "Opened a terminal".into(),
         _ => "Opened Files".into(),
     }
@@ -657,7 +657,7 @@ pub(crate) async fn browse(hub: &Arc<Hub>, call: &Call) -> Outcome {
 }
 
 /// A folder in the file manager; a file shows in its folder. The file
-/// manager is the one Settings → Default apps chose, else ewe Files
+/// manager is the one Settings → Default apps chose, else Files
 /// (Super+E since ewe 0.44), else Nemo.
 pub(crate) async fn show_folder(hub: &Arc<Hub>, p: &std::path::Path) -> Outcome {
     let dir = if p.is_dir() {
@@ -665,7 +665,7 @@ pub(crate) async fn show_folder(hub: &Arc<Hub>, p: &std::path::Path) -> Outcome 
     } else {
         p.parent().unwrap_or(p).to_path_buf()
     };
-    // ewe Files since ewe 0.44 (Super+E), Nemo before
+    // Files since ewe 0.44 (Super+E), Nemo before
     let fm = match places::default_app("file manager").await {
         Some(fm) => fm,
         None if crate::context::tool("ewe-files-app").is_some() => "ewe-files-app".into(),
@@ -692,7 +692,7 @@ pub(crate) async fn open_file(hub: &Arc<Hub>, words: &str) -> Outcome {
         return show_folder(hub, &p).await;
     }
     let Some(app) = places::app_for_file(&p).await else {
-        return failed("No app opens this kind of file. Pick one in ewe Settings → Default apps.");
+        return failed("No app opens this kind of file. Pick one in Settings → Default apps.");
     };
     let dir = p.parent().unwrap_or(&p).to_string_lossy().to_string();
     let path = p.to_string_lossy().to_string();
@@ -715,7 +715,7 @@ pub(crate) async fn open_file(hub: &Arc<Hub>, words: &str) -> Outcome {
 }
 
 /// Game mode. From ewe 0.42 it belongs to the desktop: `ewe-game` owns it
-/// (the Quick settings tile, ewe Settings → Power → Gaming and GameMode's
+/// (the Quick settings tile, Settings → Power → Gaming and GameMode's
 /// own hooks use it too), at the level the user chose — Balanced, or Ultra
 /// with the Performance power profile and ewe's background apps closed. One
 /// game mode, one state; Shaun only asks.

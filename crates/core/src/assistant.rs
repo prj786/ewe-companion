@@ -1295,7 +1295,7 @@ pub fn job_prompt(j: &Job) -> String {
             )
         }
         Kind::Setup => format!(
-            "A setup check: ewe {} was just installed or updated here, and Shaun found some ideas for this computer. Call mcp__shaun__facts once: its Setup part lists the machine's facts and Shaun's ideas by id. You may look closer with read-only commands (mcp__shaun__run). Then, for each idea worth the user's time, call mcp__shaun__suggest: to say one of Shaun's ideas better for this machine, pass its id as `advice` with a title and a detail; to add one of your own, give a `command` the user can run with one click, or a `page` of ewe Settings. At most 5, the most useful first. Never change anything yourself. Mail and messages are not part of this check.",
+            "A setup check: ewe {} was just installed or updated here, and Shaun found some ideas for this computer. Call mcp__shaun__facts once: its Setup part lists the machine's facts and Shaun's ideas by id. You may look closer with read-only commands (mcp__shaun__run). Then, for each idea worth the user's time, call mcp__shaun__suggest: to say one of Shaun's ideas better for this machine, pass its id as `advice` with a title and a detail; to add one of your own, give a `command` the user can run with one click, or a `page` of Settings. At most 5, the most useful first. Never change anything yourself. Mail and messages are not part of this check.",
             if j.request.is_empty() { "(this version)" } else { j.request }
         ),
         Kind::Routine => format!("A routine the user scheduled. Do this now: {}", j.request),
@@ -1382,7 +1382,7 @@ pub fn own_tools() -> Value {
                 "detail": {"type": "string", "description": "why, in one sentence"},
                 "request": {"type": "string", "description": "the task to run when the user clicks Do it, in plain words"},
                 "command": {"type": "string", "description": "a shell command the user runs with one click (one line)"},
-                "page": {"type": "string", "description": "an ewe Settings page id (power, displays, input …)"},
+                "page": {"type": "string", "description": "a Settings page id (power, displays, input …)"},
                 "advice": {"type": "string", "description": "the id of one of Shaun's ideas (setup checks only)"}},
                 "required": ["title"]}
         },

@@ -510,7 +510,7 @@ pub async fn proposal(call: &Call) -> Outcome {
                 propose_undo: back,
                 ..propose(
                     format!(
-                        "Switch the whole desktop to {mode} mode? This does it (ewe Settings → Appearance → Scheme):"
+                        "Switch the whole desktop to {mode} mode? This does it (Settings → Appearance → Scheme):"
                     ),
                     &format!("ewe-theme scheme apply {slug}"),
                     &format!("Switch to {mode} mode"),
@@ -650,9 +650,9 @@ pub async fn bar_fold(a: &Value) -> Outcome {
         propose_undo: Some(format!("ewe-conf set desktop.bar.collapse {was}")),
         ..propose(
             if on {
-                "Fold the bar's tray icons, plugin buttons and tiling switch behind a chevron? This does it (ewe Settings → Layout → Top bar):"
+                "Fold the bar's tray icons, plugin buttons and tiling switch behind a chevron? This does it (Settings → Layout → Top bar):"
             } else {
-                "Show every icon in the bar again? This does it (ewe Settings → Layout → Top bar):"
+                "Show every icon in the bar again? This does it (Settings → Layout → Top bar):"
             },
             &format!("ewe-conf set desktop.bar.collapse {on}"),
             if on { "Fold the bar" } else { "Unfold the bar" },
@@ -762,7 +762,7 @@ pub async fn keyboard_layout(a: &Value, hypr: &str) -> Outcome {
                 )),
                 ..done(
                     format!(
-                        "{} is typed with an input method, not a keyboard layout: ewe Settings → Keyboard and mouse → Typing in other languages.",
+                        "{} is typed with an input method, not a keyboard layout: Settings → Keyboard and mouse → Typing in other languages.",
                         titled(&want)
                     ),
                     None,
@@ -777,7 +777,7 @@ pub async fn keyboard_layout(a: &Value, hypr: &str) -> Outcome {
             )),
             ..done(
                 format!(
-                    "{} is not one of your keyboard layouts ({}). Add it in ewe Settings → Keyboard and mouse → Keyboard layouts.",
+                    "{} is not one of your keyboard layouts ({}). Add it in Settings → Keyboard and mouse → Keyboard layouts.",
                     titled(&want),
                     have.join(", ")
                 ),
@@ -809,7 +809,7 @@ pub async fn keyboard_layout(a: &Value, hypr: &str) -> Outcome {
 /// `typing_add {language}`: typing in a language that needs an input
 /// method. With `ewe-ime` (ewe 0.46) and nothing missing for the language
 /// (its `ewe-ime catalog` entry: `installed`, `core`, `packages`), the exact
-/// `ewe-ime add <id>` with Run (Undo: `ewe-ime remove <id>`); otherwise ewe
+/// `ewe-ime add <id>` with Run (Undo: `ewe-ime remove <id>`); otherwise
 /// Settings → Keyboard and mouse → Typing in other languages → Add a
 /// language…, which installs it (one password prompt).
 pub async fn typing_add(hub: &std::sync::Arc<crate::hub::Hub>, a: &Value) -> Outcome {
@@ -873,7 +873,7 @@ pub async fn typing_add(hub: &std::sync::Arc<crate::hub::Hub>, a: &Value) -> Out
         }
         _ => {
             open_settings(format!(
-                "Opened ewe Settings → Keyboard and mouse: under Typing in other languages, press Add a language… and pick {name}. ewe installs it and asks for your password once."
+                "Opened Settings → Keyboard and mouse: under Typing in other languages, press Add a language… and pick {name}. ewe installs it and asks for your password once."
             ))
             .await
         }

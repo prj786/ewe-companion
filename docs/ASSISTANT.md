@@ -30,7 +30,7 @@ per machine.
 | its own cloud computer | ✓ your computer, through Shaun's terminal (0.5): read-only looks run at once in a sandbox; anything else is a card with the exact command, or a terminal you type into; never a shell of its own |
 | works with the laptop closed | ✗: it runs when the computer is on, and catches up |
 | payments (Link, Shop Pay) | ✗: never |
-| phone | notifications (no content in them) reach the phone through ewe Mobile |
+| phone | notifications (no content in them) reach the phone through Mobile |
 | plus | your desktop's facts (updates, disks, battery, today's reminders) in the brief; all of it local |
 | plus | a setup check after ewe is installed or updated (0.5): it phrases Shaun's ideas for this machine and adds its own, read-only |
 

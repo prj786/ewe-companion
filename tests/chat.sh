@@ -96,7 +96,7 @@ out=$("$BIN/ewe-companion" ask "how do I turn on light mode")
 check '[ "$(echo "$out" | js "(r.get(\"confirm\") or {}).get(\"command\")")" = "ewe-theme scheme apply ewe-light" ]' \
       "no provider: the knowledge pack offers its own command with Run" "$out"
 out=$("$BIN/ewe-companion" ask "how do I change my wallpaper?")
-check 'echo "$out" | python3 -c "import json,sys; r=json.load(sys.stdin); sys.exit(0 if r[\"kind\"]==\"answer\" and r[\"text\"].startswith(\"ewe Settings → Wallpaper\") and r[\"action\"][\"label\"]==\"Open ewe Settings\" and r[\"action\"][\"args\"][\"page\"]==\"wallpaper\" else 1)"' \
+check 'echo "$out" | python3 -c "import json,sys; r=json.load(sys.stdin); sys.exit(0 if r[\"kind\"]==\"answer\" and r[\"text\"].startswith(\"Settings → Wallpaper\") and r[\"action\"][\"label\"]==\"Open Settings\" and r[\"action\"][\"args\"][\"page\"]==\"wallpaper\" else 1)"' \
       "no provider: an ewe question is answered from the knowledge pack, with its button" "$out"
 
 # a custom OpenAI-compatible provider, no key, no model: the first from /v1/models
@@ -154,18 +154,18 @@ check '[ "$(echo "$out" | field text)" = "Copied the github.com password (sam-wo
 out=$("$BIN/ewe-companion" ask "copy my github code")
 check 'echo "$out" | grep -q "Copied the GitHub one-time code (sam)"' "Safe: \"code\" means the one with a one-time code" "$out"
 out=$("$BIN/ewe-companion" ask "copy my netflix password")
-check '[ "$(echo "$out" | field kind)" = "error" ] && [ "$(echo "$out" | field text)" = "ewe Safe has no login for netflix." ]' \
+check '[ "$(echo "$out" | field kind)" = "error" ] && [ "$(echo "$out" | field text)" = "Safe has no login for netflix." ]' \
       "Safe: nothing for those words says so" "$out"
 out=$("$BIN/ewe-companion" ask "how many passwords do I have")
-check '[ "$(echo "$out" | field text)" = "ewe Safe is unlocked · 3 items · in sync." ]' "Safe: counts and state, offline" "$out"
+check '[ "$(echo "$out" | field text)" = "Safe is unlocked · 3 items · in sync." ]' "Safe: counts and state, offline" "$out"
 out=$("$BIN/ewe-companion" ask "lock my safe")
-check '[ "$(echo "$out" | field text)" = "ewe Safe is locked." ]' "Safe: lock" "$out"
+check '[ "$(echo "$out" | field text)" = "Safe is locked." ]' "Safe: lock" "$out"
 out=$("$BIN/ewe-companion" ask "copy my discord password")
-check '[ "$(echo "$out" | js "r[\"action\"][\"label\"]")" = "Unlock ewe Safe" ] && [ "$(echo "$out" | js "r[\"action\"][\"args\"][\"then\"][\"command\"]")" = "safe_copy" ]' \
+check '[ "$(echo "$out" | js "r[\"action\"][\"label\"]")" = "Unlock Safe" ] && [ "$(echo "$out" | js "r[\"action\"][\"args\"][\"then\"][\"command\"]")" = "safe_copy" ]' \
       "Safe locked: the reply offers Unlock Safe, keeping the copy for after" "$out"
 then=$(echo "$out" | js 'json.dumps(r["action"]["args"])')
 out=$("$BIN/ewe-companion" debug run safe_unlock "$then")
-check '[ "$(echo "$out" | field text)" = "Type your master password in ewe Safe'"'"'s window." ] && grep -q "do safe_unlock" "$W/island.log"' \
+check '[ "$(echo "$out" | field text)" = "Type your master password in Safe'"'"'s window." ] && grep -q "do safe_unlock" "$W/island.log"' \
       "Unlock Safe opens Safe's own prompt, through the island" "$out"
 for _ in $(seq 60); do grep -q "chat.reply done Copied the Discord password" "$W/island.log" && break; sleep 0.1; done
 check 'grep -q "chat.reply done Copied the Discord password (sam)" "$W/island.log"' \
@@ -173,7 +173,7 @@ check 'grep -q "chat.reply done Copied the Discord password (sam)" "$W/island.lo
 # a command that would print a password (or a login's name) is never offered:
 # its output would go back into the conversation (C3)
 out=$("$BIN/ewe-companion" ask '$ ewe-safe read "safe://Personal/GitHub/password"')
-check '[ "$(echo "$out" | field kind)" = "error" ] && echo "$out" | grep -q "ewe Safe.s values never go through the companion" && [ "$(echo "$out" | js "r.get(\"confirm\")")" = "None" ]' \
+check '[ "$(echo "$out" | field kind)" = "error" ] && echo "$out" | grep -q "Safe.s values never go through the companion" && [ "$(echo "$out" | js "r.get(\"confirm\")")" = "None" ]' \
       "\$ ewe-safe read …: refused, never offered" "$out"
 out=$("$BIN/ewe-companion" ask "print my github password")
 check '[ "$(echo "$out" | field kind)" = "error" ] && [ "$(echo "$out" | js "r.get(\"confirm\")")" = "None" ] && ! grep -q "\"reveal\"" "$W/fakes/safe.log"' \
@@ -183,11 +183,11 @@ check '[ "$(echo "$out" | field kind)" = "error" ] && [ "$(echo "$out" | js "r.g
 out=$("$BIN/ewe-companion" debug run safe_unlock '{"then": {"command": "safe_copy", "args": {"query": "discord"}}}')
 touch "$W/fakes/safe-gone"
 for _ in $(seq 40); do grep -q "chat.reply error The unlock did not finish" "$W/island.log" && break; sleep 0.1; done
-check 'grep -q "chat.reply error The unlock did not finish: ewe Safe stopped answering, so I dropped what was waiting" "$W/island.log"' \
+check 'grep -q "chat.reply error The unlock did not finish: Safe stopped answering, so I dropped what was waiting" "$W/island.log"' \
       "Safe gone during the unlock: the waiting copy is dropped, and the island is told" "$(tail -n 2 "$W/island.log")"
 rm -f "$W/fakes/safe-gone"; echo '{"locked": false}' >"$W/fakes/safe.json"
 out=$("$BIN/ewe-companion" ask "what did I just ask you")
-check 'python3 -c "import json,sys; b=[json.loads(l) for l in open(sys.argv[1])][-1][\"body\"]; t=json.dumps(b[\"messages\"][1:]); sys.exit(0 if \"(a request to ewe Safe)\" in t and \"sam\" not in t and \"Discord\" not in t else 1)" "$MOCK_LOG"' \
+check 'python3 -c "import json,sys; b=[json.loads(l) for l in open(sys.argv[1])][-1][\"body\"]; t=json.dumps(b[\"messages\"][1:]); sys.exit(0 if \"(a request to Safe)\" in t and \"sam\" not in t and \"Discord\" not in t else 1)" "$MOCK_LOG"' \
       "names stay local: the next question to a model carries no title or username" "$(tail -c 400 "$MOCK_LOG")"
 
 # ewe browser through its command line; acts run in the island
@@ -515,8 +515,8 @@ out=$("$BIN/ewe-companion" ask "remember that my dentist is on friday")
 check '[ "$(echo "$out" | field text)" = "I'"'"'ll remember that: my dentist is on friday" ] && [ -n "$(tok "$out")" ]' \
       "remember that … → kept, with Undo" "$out"
 out=$("$BIN/ewe-companion" ask "remember my pin is 90817263")
-check '[ "$(echo "$out" | field kind)" = "error" ] && echo "$out" | grep -q "looks like a secret. ewe Safe is the place for it"' \
-      "a PIN is refused: ewe Safe is the place for it" "$out"
+check '[ "$(echo "$out" | field kind)" = "error" ] && echo "$out" | grep -q "looks like a secret. Safe is the place for it"' \
+      "a PIN is refused: Safe is the place for it" "$out"
 out=$("$BIN/ewe-companion" ask "what do you remember")
 check '[ "$(echo "$out" | js "r[\"rows\"][0][\"title\"]")" = "my dentist is on friday" ] && [ "$(echo "$out" | js "r[\"rows\"][0][\"actions\"][0][\"label\"]")" = "Forget" ] && [ "$(echo "$out" | js "len(r[\"rows\"])")" = "1" ]' \
       "what do you remember → rows with Forget (the PIN was never kept)" "$out"
@@ -605,27 +605,27 @@ mkdir -p "$H/Music/Miles Davis/Kind of Blue" "$H/Music/Massive Attack"
 touch "$H/Music/Miles Davis/Kind of Blue/So What.flac" "$H/Music/Miles Davis/Kind of Blue/Blue in Green.flac" \
       "$H/Music/Massive Attack/Teardrop.mp3"
 out=$("$BIN/ewe-companion" ask "play miles davis from my music")
-check '[ "$(echo "$out" | js "len(r[\"rows\"])")" = "2" ] && echo "$out" | js "r[\"text\"]" | grep -q "^Playing 2 songs for miles davis in ewe Player"' \
+check '[ "$(echo "$out" | js "len(r[\"rows\"])")" = "2" ] && echo "$out" | js "r[\"text\"]" | grep -q "^Playing 2 songs for miles davis in Player"' \
       "play … from my music → the library's songs as rows" "$out"
 check 'dolog | grep -q "^do app .*ewe-player.*So What.flac" && dolog | grep -q "Blue in Green.flac"' \
-      "…started by the island: ewe Player with the two paths (do app)" "$(dolog)"
+      "…started by the island: Player with the two paths (do app)" "$(dolog)"
 out=$("$BIN/ewe-companion" ask "play my polka")
 check '[ "$(echo "$out" | field command)" = "play_music" ] || [ "$(echo "$out" | field kind)" != "done" ]' \
       "nothing in the library → not a done (the browser or the question takes it)" "$out"
 out=$("$BIN/ewe-companion" ask "play https://www.youtube.com/watch?v=dQw4w9WgXcQ")
-check '[ "$(echo "$out" | field text)" = "Playing the YouTube link in ewe Player" ] && dolog | grep -q "watch?v=dQw4w9WgXcQ"' \
-      "play <a YouTube link> → ewe Player, the link's case kept" "$out $(dolog)"
+check '[ "$(echo "$out" | field text)" = "Playing the YouTube link in Player" ] && dolog | grep -q "watch?v=dQw4w9WgXcQ"' \
+      "play <a YouTube link> → Player, the link's case kept" "$out $(dolog)"
 printf 'https://www.twitch.tv/videos/2210000000' >"$W/fakes/clipboard.txt"
 out=$("$BIN/ewe-companion" ask "play this link")
-check '[ "$(echo "$out" | field text)" = "Playing the Twitch link in ewe Player" ] && grep -q "\"wayland\": \"wayland-test\"" "$W/fakes/wl-paste.log"' \
+check '[ "$(echo "$out" | field text)" = "Playing the Twitch link in Player" ] && grep -q "\"wayland\": \"wayland-test\"" "$W/fakes/wl-paste.log"' \
       "play this link → the copied link, read on the island's display" "$out"
 before=$(grep -c "^do app" "$W/island.log")
 out=$("$BIN/ewe-companion" ask "play https://vimeo.com/76979871")
 check 'echo "$out" | grep -q "This Vimeo video is locked" && [ "$(grep -c "^do app" "$W/island.log")" = "$before" ] && [ "$(echo "$out" | js "r[\"action\"][\"command\"]")" = "open_url" ]' \
-      "a Vimeo link is said to be locked (DRM or a sign-in), never handed to ewe Player" "$out"
+      "a Vimeo link is said to be locked (DRM or a sign-in), never handed to Player" "$out"
 out=$("$BIN/ewe-companion" ask "what's playing")
-check '[ "$(echo "$out" | field text)" = "Playing: So What — Miles Davis (ewe Player)" ] && [ "$(echo "$out" | js "r[\"action\"][\"label\"]")" = "Pause" ]' \
-      "what's playing → ewe Player's track (WebKit's own player skipped), with Pause" "$out"
+check '[ "$(echo "$out" | field text)" = "Playing: So What — Miles Davis (Player)" ] && [ "$(echo "$out" | js "r[\"action\"][\"label\"]")" = "Pause" ]' \
+      "what's playing → Player's track (WebKit's own player skipped), with Pause" "$out"
 
 # why won't this play (fake ffprobe, gst-inspect-1.0 and yt-dlp)
 mkdir -p "$H/Videos" && touch "$H/Videos/old.wmv" "$H/Videos/film.mkv"
@@ -638,7 +638,7 @@ check 'echo "$out" | grep -q "can decode all of it"' "…with gst-libav there: i
 rm -f "$W/fakes/gst-libav"
 out=$("$BIN/ewe-companion" ask "why won't https://www.youtube.com/watch?v=x play")
 check 'echo "$out" | grep -q "This is a YouTube web page, not a video file" && [ "$(echo "$out" | js "r[\"action\"][\"command\"]")" = "play_link" ]' \
-      "a YouTube link is a web page: Play in ewe Player" "$out"
+      "a YouTube link is a web page: Play in Player" "$out"
 out=$("$BIN/ewe-companion" ask "why won't https://drm.example/watch/1 play")
 check 'echo "$out" | grep -q "video is locked" && [ "$(echo "$out" | js "r[\"action\"][\"label\"]")" = "Open in the browser" ]' \
       "a page whose formats are all DRM (yt-dlp -J) is locked, not \"plays through yt-dlp\"" "$out"
@@ -665,8 +665,8 @@ check '[ "$(echo "$out" | field kind)" = "done" ] && [ -n "$(tok "$out")" ] && t
 out=$("$BIN/ewe-companion" debug undo "$(tok "$out")")
 check '[ "$(echo "$out" | field text)" = "Put back as it was" ] && tail -n 1 "$W/fakes/ime.log" | grep -q "\"remove\", \"mozc\""' "…Undo removes it" "$out"
 out=$("$BIN/ewe-companion" ask "add korean typing")
-check 'echo "$out" | grep -q "Opened ewe Settings → Keyboard and mouse" && dolog | grep -q "^do open .*\"page\": \"input\""' \
-      "a language not installed yet → ewe Settings → Keyboard and mouse" "$out"
+check 'echo "$out" | grep -q "Opened Settings → Keyboard and mouse" && dolog | grep -q "^do open .*\"page\": \"input\""' \
+      "a language not installed yet → Settings → Keyboard and mouse" "$out"
 
 # settings by text: proposals with Undo, through ewe-plugin and ewe-conf
 out=$("$BIN/ewe-companion" ask "show the dock on all displays")
@@ -698,7 +698,7 @@ out=$("$BIN/ewe-companion" ask "find the pdf about the lease")
 check '[ "$(echo "$out" | js "len(r[\"rows\"])")" = "1" ] && [ "$(echo "$out" | js "r[\"rows\"][0][\"title\"]")" = "lease-2026.pdf" ] && [ "$(echo "$out" | js "r[\"rows\"][0][\"actions\"][1][\"command\"]")" = "show_file" ]' \
       "find the pdf about the lease → plocate's deep file (not a hidden one, not outside home), Show in folder selects it" "$out"
 out=$("$BIN/ewe-companion" debug run show_file "{\"path\": \"$DEEP/lease-2026.pdf\"}")
-check 'dolog | grep -q "^do app .*ewe-files-app.*--select=$DEEP/lease-2026.pdf"' "…Show in folder: ewe Files with --select" "$(dolog)"
+check 'dolog | grep -q "^do app .*ewe-files-app.*--select=$DEEP/lease-2026.pdf"' "…Show in folder: Files with --select" "$(dolog)"
 
 # with a model: translate the copied text (untrusted), answers in the question's language
 provider custom

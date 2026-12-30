@@ -222,7 +222,7 @@ pub fn learn(a: &Value) -> Outcome {
     if memory::looks_secret(&text) {
         info!("note refused (looked like a secret)");
         return failed(
-            "That looks like a password, a PIN, a key or a card number: those belong in ewe Safe, not in notes.",
+            "That looks like a password, a PIN, a key or a card number: those belong in Safe, not in notes.",
         )
         .private("I refused to write something that looked like a secret.");
     }

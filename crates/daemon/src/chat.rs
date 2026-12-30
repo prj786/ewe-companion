@@ -573,7 +573,7 @@ fn remember(hub: &Arc<Hub>, text: &str, r: &Reply) {
         .as_deref()
         .is_some_and(companion_core::commands::is_safe);
     let user = if safe {
-        "(a request to ewe Safe)"
+        "(a request to Safe)"
     } else if r.command.is_some() && memory::looks_secret(text) {
         // "remember my pin is 9081…": refused by the store, and its words
         // stay out of what a model reads next (C3)
@@ -813,7 +813,7 @@ pub async fn answer_with(hub: &Arc<Hub>, text: &str, sink: Option<&Sink>) -> Rep
             );
         }
         return Reply::info(
-            "I can do things like \"volume 60\", \"open ewe files\" or \"game mode on\", and I know my way round ewe. For other questions, set Who answers questions in Komble → Plugins → Shaun.",
+            "I can do things like \"volume 60\", \"open files\" or \"game mode on\", and I know my way round ewe. For other questions, set Who answers questions in Komble → Plugins → Shaun.",
         );
     }
 

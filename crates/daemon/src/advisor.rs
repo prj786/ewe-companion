@@ -155,7 +155,7 @@ async fn firmware() -> Option<u32> {
     Some(n as u32)
 }
 
-/// ewe Sync installed: signed in (`sync.enabled`)?
+/// Sync installed: signed in (`sync.enabled`)?
 async fn sync_on() -> Option<bool> {
     crate::context::tool("ewe-sync")?;
     let out = crate::commands::run_argv("ewe-conf", &["get", "sync.enabled"], "").await;
@@ -507,7 +507,7 @@ pub fn suggest(
             .iter()
             .any(|(p, _)| *p == page)
         {
-            return Err(format!("No ewe Settings page called {page}."));
+            return Err(format!("No Settings page called {page}."));
         }
         Act::Settings {
             label: format!(

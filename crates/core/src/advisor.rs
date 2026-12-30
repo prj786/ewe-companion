@@ -10,7 +10,7 @@
 //!
 //! - `conf`: `ewe-conf set <key> <value>` (rule 1: ewe-conf is the only
 //!   writer), with Undo to the old value;
-//! - `settings`: ewe Settings on a page (`commands::SETTINGS_PAGES`);
+//! - `settings`: Settings on a page (`commands::SETTINGS_PAGES`);
 //! - `command`: a shell command, offered as a proposal with Run / In
 //!   terminal and checked by `shell::assess`, like any other;
 //! - `call`: one catalog read or opener (`ADVICE_CALLS`), never a write.
@@ -221,9 +221,9 @@ pub struct Facts {
     pub updates: Option<u64>,
     /// devices with a firmware update (fwupd)
     pub firmware: Option<u32>,
-    /// ewe Safe is installed: is a safe set up?
+    /// Safe is installed: is a safe set up?
     pub safe_set_up: Option<bool>,
-    /// ewe Sync is installed: is an account set up?
+    /// Sync is installed: is an account set up?
     pub sync_on: Option<bool>,
 }
 
@@ -352,11 +352,11 @@ impl Facts {
             l.push(format!("devices with firmware updates: {f}"));
         }
         if let Some(s) = self.safe_set_up {
-            l.push(format!("ewe Safe set up: {}", if s { "yes" } else { "no" }));
+            l.push(format!("Safe set up: {}", if s { "yes" } else { "no" }));
         }
         if let Some(s) = self.sync_on {
             l.push(format!(
-                "ewe Sync signed in: {}",
+                "Sync signed in: {}",
                 if s { "yes" } else { "no" }
             ));
         }
@@ -384,7 +384,7 @@ pub enum Act {
         key: String,
         value: Value,
     },
-    /// ewe Settings on this page
+    /// Settings on this page
     Settings { label: String, page: String },
     /// a shell command, offered with Run (and In terminal); `undo` puts it
     /// back after it ran
@@ -737,12 +737,12 @@ fn safe_setup(f: &Facts) -> Option<Advice> {
     }
     Some(idea(
         "safe-setup",
-        "Set up ewe Safe",
-        "ewe Safe keeps your passwords, passkeys and SSH keys; it is installed but has no safe yet.".into(),
+        "Set up Safe",
+        "Safe keeps your passwords, passkeys and SSH keys; it is installed but has no safe yet.".into(),
         Act::Call {
-            label: "Open ewe Safe".into(),
+            label: "Open Safe".into(),
             command: "launch_app".into(),
-            args: json!({"app": "ewe Safe"}),
+            args: json!({"app": "Safe"}),
         },
     ))
 }
@@ -753,10 +753,10 @@ fn sync_setup(f: &Facts) -> Option<Advice> {
     }
     Some(idea(
         "sync-setup",
-        "Sign in to ewe Sync",
+        "Sign in to Sync",
         "Your settings, passwords and files can follow you to your other computers through your own Nextcloud.".into(),
         Act::Call {
-            label: "Open ewe Sync".into(),
+            label: "Open Sync".into(),
             command: "open".into(),
             args: json!({"what": "sync"}),
         },
