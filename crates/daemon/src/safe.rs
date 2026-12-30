@@ -88,9 +88,7 @@ async fn call(hub: &Hub, args: &[&str]) -> Result<Value, Fail> {
     } else {
         Err(fail(
             v["error"].as_str().unwrap_or("internal"),
-            v["message"]
-                .as_str()
-                .unwrap_or("Safe could not do that."),
+            v["message"].as_str().unwrap_or("Safe could not do that."),
         ))
     }
 }
@@ -173,8 +171,9 @@ pub async fn copy(hub: &Arc<Hub>, a: &Value) -> Outcome {
     };
     let fit: Vec<&Value> = found.iter().filter(|i| has(i, field)).collect();
     match fit.as_slice() {
-        [] if found.is_empty() => failed(format!("Safe has no login for {q}."))
-            .private("Safe has no login for that."),
+        [] if found.is_empty() => {
+            failed(format!("Safe has no login for {q}.")).private("Safe has no login for that.")
+        }
         [] => failed(format!(
             "No login for {q} in Safe has a {}.",
             field_word(field)
@@ -357,9 +356,7 @@ pub async fn unlock(hub: &Arc<Hub>, then: Option<&Value>) -> Outcome {
         Ok(v) if v["locked"].as_bool() == Some(false) => {
             return match then {
                 Some(next) => run_then(hub, &next).await,
-                None => {
-                    done("Safe is already unlocked.", None).private("Safe is unlocked.")
-                }
+                None => done("Safe is already unlocked.", None).private("Safe is unlocked."),
             };
         }
         Ok(_) => {}

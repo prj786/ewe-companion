@@ -355,10 +355,7 @@ impl Facts {
             l.push(format!("Safe set up: {}", if s { "yes" } else { "no" }));
         }
         if let Some(s) = self.sync_on {
-            l.push(format!(
-                "Sync signed in: {}",
-                if s { "yes" } else { "no" }
-            ));
+            l.push(format!("Sync signed in: {}", if s { "yes" } else { "no" }));
         }
         l.join("\n")
     }
@@ -738,7 +735,8 @@ fn safe_setup(f: &Facts) -> Option<Advice> {
     Some(idea(
         "safe-setup",
         "Set up Safe",
-        "Safe keeps your passwords, passkeys and SSH keys; it is installed but has no safe yet.".into(),
+        "Safe keeps your passwords, passkeys and SSH keys; it is installed but has no safe yet."
+            .into(),
         Act::Call {
             label: "Open Safe".into(),
             command: "launch_app".into(),

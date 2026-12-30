@@ -2999,11 +2999,22 @@ mod tests {
             "play_link",
             json!({"url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"}),
         );
-        for said in ["open https://youtu.be/AbC in player", "open https://youtu.be/AbC in ewe player"] {
+        for said in [
+            "open https://youtu.be/AbC in player",
+            "open https://youtu.be/AbC in ewe player",
+        ] {
             is(said, "play_link", json!({"url": "https://youtu.be/AbC"}));
         }
-        is("play jazz in player", "play_local", json!({"query": "jazz"}));
-        is("play jazz in ewe player", "play_local", json!({"query": "jazz"}));
+        is(
+            "play jazz in player",
+            "play_local",
+            json!({"query": "jazz"}),
+        );
+        is(
+            "play jazz in ewe player",
+            "play_local",
+            json!({"query": "jazz"}),
+        );
         is(
             "play jazz from my music",
             "play_local",

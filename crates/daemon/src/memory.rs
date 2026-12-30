@@ -29,8 +29,7 @@ pub const MAX: usize = 100;
 const PROMPT_LINES: usize = 30;
 const PROMPT_BYTES: usize = 2048;
 
-pub const REFUSED: &str =
-    "I won't keep that: it looks like a secret. Safe is the place for it.";
+pub const REFUSED: &str = "I won't keep that: it looks like a secret. Safe is the place for it.";
 
 /// What a "Forget all" button forgets: how many there were when offered.
 static FORGET_ALL: Offers<usize> = Offers::new();

@@ -1189,9 +1189,7 @@ pub fn validate(call: &Call) -> Result<(), String> {
                     next.command.as_str(),
                     "safe_copy" | "safe_login" | "safe_status"
                 ) {
-                    return Err(
-                        "safe_unlock: only a Safe command can wait for the unlock".into(),
-                    );
+                    return Err("safe_unlock: only a Safe command can wait for the unlock".into());
                 }
                 validate(&next)
             }
