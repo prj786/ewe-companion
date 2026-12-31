@@ -201,7 +201,7 @@ For one kind of file, Files does it too: right-click the file → Open with…, 
 ## Start apps when you sign in
 keys: startup, autostart, start at login, launch at login, startup apps, login items
 open: settings startup
-Settings → Startup apps → Add app…, then pick it. Each app there has a switch to skip it for now and an × to remove it; changes apply the next time you sign in.
+Settings → Startup apps → Add app…, then pick it. Each app there has a switch to skip it for now and an × to remove it; changes apply the next time you sign in. An entry that says "Added on another computer" came with your account and is off here until you turn it on: that way nobody who gets into your account can start something on your computer. The start of an app that is installed here needs no yes (from ewe 0.61).
 
 ## Time zone and clock
 keys: time zone, timezone, time, clock, date, network time, set the clock
@@ -260,7 +260,7 @@ open: komble options=ewe.slack
 The Slack plugin (Komble → Plugins → From ewe) puts a card on the desktop with your unread Slack direct messages, newest first: who wrote and what, and a click opens the conversation in the Slack app (or the browser: Open conversations in). On its first start it asks for your Slack token and keeps it in the keyring. Its options: Check every (seconds), Conversations shown, Card (Solid or Glass) and Include bots and Slackbot. Drag the card where you want it, or arrange widgets with Super+Shift+W.
 
 ## Your phone (the Phone plugin)
-keys: phone plugin, connect my phone, link my phone, kde connect, kdeconnect, android phone, sms, text messages, phone notifications, phone battery
+keys: phone plugin, ewe mobile, mobile app, connect my phone, link my phone, kde connect, kdeconnect, android phone, sms, text messages, phone notifications, phone battery
 open: quicksettings mobile
 The Phone plugin links an Android phone through KDE Connect (Komble installs kdeconnect with the plugin). Put the KDE Connect app on the phone, keep both on the same Wi-Fi, and pair on the Mobile page in Quick settings. Then the page shows the phone's battery, its notifications and your SMS conversations, and a phone sits in the bar while it is connected.
 
