@@ -657,20 +657,16 @@ pub(crate) async fn browse(hub: &Arc<Hub>, call: &Call) -> Outcome {
 }
 
 /// A folder in the file manager; a file shows in its folder. The file
-/// manager is the one Settings → Default apps chose, else Files
-/// (Super+E since ewe 0.44), else Nemo.
+/// manager is the one Settings → Default apps chose, else Files.
 pub(crate) async fn show_folder(hub: &Arc<Hub>, p: &std::path::Path) -> Outcome {
     let dir = if p.is_dir() {
         p.to_path_buf()
     } else {
         p.parent().unwrap_or(p).to_path_buf()
     };
-    // Files since ewe 0.44 (Super+E), Nemo before
-    let fm = match places::default_app("file manager").await {
-        Some(fm) => fm,
-        None if crate::context::tool("ewe-files-app").is_some() => "ewe-files-app".into(),
-        None => "nemo".into(),
-    };
+    let fm = places::default_app("file manager")
+        .await
+        .unwrap_or_else(|| "ewe-files-app".into());
     let d = dir.to_string_lossy().to_string();
     match hub
         .shell_do("launch", json!({"app": fm, "path": d, "dir": d}))

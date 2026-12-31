@@ -42,6 +42,26 @@ keys: ewe-conf, conf get, conf set, set a setting from the terminal, change a se
 
 With sync on, every `set` uploads the file within about 30 seconds. `ewe-conf sync-status` says why sync waits (remote-newer, remote-exists), `ewe-conf push` uploads and `ewe-conf pull` downloads. A value a setting does not take is refused with an error, and nothing changes.
 
+From ewe 0.61, `ewe-conf held` lists the start-up commands and shortcuts another computer added that wait for your yes here, `ewe-conf allow <command>` says yes to one and `ewe-conf allow --all` to all of them.
+
+## ewe-tidy, what older versions of ewe left behind
+keys: ewe-tidy, leftover packages, unused packages, two files apps, nemo still opens, remove nemo, remove old apps, unneeded packages
+`ewe-tidy list` says which packages an older ewe installed and this one does not use, and how much room they take; `ewe-tidy review` opens a terminal with pacman's own question, so nothing goes without your yes. It names only what came along as a dependency, what pacman says nothing needs, and never an app that opens your files or sits in your dock. ewe offers it once by itself after an update (from ewe 0.61).
+
+"Show in folder" opening another file manager is the same story: from ewe 0.61, `ewe-show-in-files` answers it and opens Files, or the file manager you chose in Settings → Default apps.
+
+## eep, apps as cards
+keys: eep, eep command, app card, app cards, applications folder, install a card, make an app
+eep keeps one card per app in `/Applications`: open a card to start the app, copy a card in to install it, delete a card to remove it. Files does all of this with the mouse. In a terminal `eep list` shows your apps, `eep install <app>` and `eep remove <app>` add and remove one, `eep updates` and `eep update` look for and install newer versions, `eep rollback <app>` goes back to the version before, and `eep doctor` checks the setup. Deleting the card of an app that came with the system only hides it; `eep install` with its id brings it back. Komble stays the place for system updates.
+
+## ewe-power, quiet power on a laptop
+keys: ewe-power, power limits, quiet power limits, processor power limit
+`ewe-power status` says whether ewe holds an Intel laptop's processor at a quiet, steady power in Balanced and Power saver, and `ewe-power set auto` or `ewe-power set off` switches it. It is the same switch as Settings → Power, belongs to this computer only and never syncs. Performance always gives the processor everything the maker allows.
+
+## Tools ewe runs by itself
+keys: ewe-icons, ewe-cursor, ewe-portal, ewe-show-in-files, icon tool, pointer tool, file picker tool
+You never need to start these. `ewe-icons` paints the app, folder and file icons in your scheme's colours, `ewe-cursor` makes the pointer that shrinks a little under a click, `ewe-portal` shows ewe's own file picker and Open with in every app, and `ewe-show-in-files` (from ewe 0.61) opens Files when an app says "Show in folder". `ewe-icons show`, `ewe-cursor show` and `ewe-portal status` say what is in use.
+
 ## ewe-theme, schemes from the terminal
 keys: ewe-theme, scheme apply, scheme list, scheme import, import a scheme, base24, base16, theme from the terminal, from-wallpaper
 `ewe-theme scheme list` shows the schemes and which one is on; `ewe-theme scheme apply ewe-light` (or `ewe-dark`, or one of your own) switches the whole desktop; `ewe-theme scheme import <file or url>` adds a Base16 or Base24 scheme (`--apply` uses it at once); `ewe-theme scheme from-wallpaper --apply` makes one from your wallpaper (`--light` for a light one); `ewe-theme show` prints every look value. Light or dark is the scheme's own kind: there is no separate mode switch. It changes ewe.conf through ewe-conf, like Settings → Appearance.

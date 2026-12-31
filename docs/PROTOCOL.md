@@ -141,8 +141,8 @@ snapshot also carries:
 Each session has `steps`, its last four actions.
 
 `open` (`companion_core::commands`) takes `what` (`settings` · `komble` ·
-`quicksettings` · `overview` · `sync` · `terminal` · `files`: Files,
-else Nemo) and an optional `page`: a Settings page id (`displays`,
+`quicksettings` · `overview` · `sync` · `terminal` · `files`: the
+file manager you chose, else Files) and an optional `page`: a Settings page id (`displays`,
 `wallpaper`, `input`, `language` …; Settings opens it since 0.24),
 a Komble page (`updates` · `plugins` · `settings` · `search=<words>` ·
 `options=<plugin id>`), or a Quick settings tab (`home` · `wifi` · `bt` ·

@@ -9,7 +9,8 @@ red build, not a quiet gap.
 
 Sources (the repos win over the vault, the vault over memory):
 
-  ewe-settings  src/lib/pages.js            every Settings page (its label)
+  ewe-settings  crates/settings-core/src/pages.rs
+                                             every Settings page (its label)
   ewe           bin/*, packaging/ewe-setup   every ewe-* tool
   ewe           plugins/bundle.json + plugins/<id>/manifest.json
                                              every built-in plugin (its name)
@@ -45,13 +46,17 @@ APPS = {
     "ewe-settings": ["Settings"],
     "komble-arch": ["Komble"],
     "ewe-sync": ["Sync"],
-    "ewe-browser": ["ewe Browser"],
+    "ewe-web": ["Web"],
+    "ewe-mail": ["Mail"],
+    "ewe-mobile": ["Mobile"],
+    "eep": ["eep"],
     "ewe-apps": ["Files", "Player", "Viewer"],
     "ewe-safe": ["Safe"],
     "ewe-companion": ["Shaun"],
     "ewe-cast": ["Cast to TV"],
 }
-NOT_APPS = {"ewe", "ewe-os", "ewe-repo", "prj786.github.io"}
+# (ewe-browser: retired in ewe 0.57.1; libewe: a toolkit, not an app)
+NOT_APPS = {"ewe", "ewe-os", "ewe-repo", "prj786.github.io", "ewe-browser", "libewe"}
 
 # Names that people say differently from the label: the extra words a topic
 # may use instead (any one of the terms is enough).
@@ -82,13 +87,13 @@ def workspace():
 
 
 def settings_pages(settings_dir):
-    text = open(os.path.join(settings_dir, "src", "lib", "pages.js"), encoding="utf-8").read()
+    text = open(os.path.join(settings_dir, "crates", "settings-core", "src", "pages.rs"), encoding="utf-8").read()
     out = []
-    for m in re.finditer(r'\{\s*id:\s*"([a-z0-9-]+)",\s*label:\s*"([^"]+)"', text):
+    for m in re.finditer(r'\bp\(\s*"([a-z0-9-]+)",\s*"([^"]+)"', text):
         out.append({"kind": "settings page", "name": "Settings → " + m.group(2), "page": m.group(1),
                     "terms": ALIASES.get(m.group(2), [m.group(2)])})
     if not out:
-        sys.exit("coverage.py: no pages in pages.js (its format changed?)")
+        sys.exit("coverage.py: no pages in pages.rs (its format changed?)")
     return out
 
 
